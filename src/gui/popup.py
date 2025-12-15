@@ -18,6 +18,7 @@ from src.config.config import config, MAX_DICT_ENTRIES, IS_MACOS
 from src.dictionary.lookup import DictionaryEntry
 from src.gui.magpie_manager import magpie_manager
 from src.gui.region_selector import RegionSelector
+from src.utils.pitch_renderer import render_pitch_html
 
 # macOS-specific imports for focus management
 if IS_MACOS:
@@ -988,6 +989,54 @@ ruby:hover rt {
             header_ratio = len(header_text_calc) / self.header_chars_per_line
             max_ratio = max(max_ratio, header_ratio)
 
+            # Separate senses into regular and pitch/accent-related
+            regular_senses = []
+            pitch_html_list = []
+            seen_pitches = set()
+            
+            for sense in entry.senses:
+                source = sense.get('source', 'General')
+                # Check if this is a pitch dictionary (heuristic: contains "Pitch" or "Accent" or "Kanjium" or "Otogen")
+                # You might need to adjust these keywords based on actual dictionary names used.
+                # Made case-insensitive and added common ones like NHK and Japanese "アクセント"
+                keywords = ["pitch", "accent", "kanjium", "otogen", "nhk", "shinmeikai", "アクセント", "大辞林"]
+                is_pitch_source = any(k in source.lower() for k in keywords)
+                
+                if is_pitch_source:
+                    # Extract pitch info to show in header
+                    glosses = sense.get('glosses', [])
+                    if glosses:
+                        for g in glosses:
+                            if g.startswith("PITCH:"):
+                                try:
+                                    # Parse "PITCH:{pos}:{reading}"
+                                    parts = g.split(":")
+                                    pos = int(parts[1])
+                                    reading = parts[2]
+                                    
+                                    # Check for duplicates
+                                    pitch_key = (pos, reading)
+                                    if pitch_key in seen_pitches:
+                                        continue
+                                    seen_pitches.add(pitch_key)
+
+                                    # Render visual graph
+                                    # Use foreground color for line or specific color?
+                                    # User requested "line over reading".
+                                    # let's use config.color_highlight_reading or foreground
+                                    graph_html = render_pitch_html(reading, pos, color_line=config.color_foreground)
+                                    pitch_html_list.append(graph_html)
+                                except Exception as e:
+                                    logger.error(f"Failed to render pitch graph for '{g}': {e}")
+                            else:
+                                # Fallback for text glosses (e.g. from local dictionaries like Kanjium which provide text [LHH])
+                                # Kanjium glosses usually look like "[LHH] ..."
+                                # We can't easily convert [LHH] to graph without parsing logic.
+                                # So just display as text.
+                                pitch_html_list.append(f'<span style="color:#dca3a3; font-size:{config.font_size_definitions - 2}px; margin-left: 5px;">{g}</span>')
+                else:
+                    regular_senses.append(sense)
+
             # --- HTML construction ---
             header_html = f'<span style="color: {config.color_highlight_word}; font-size:{config.font_size_header}px;">{entry.written_form}</span>'
             if entry.reading: header_html += f' <span style="color: {config.color_highlight_reading}; font-size:{config.font_size_header - 2}px;">[{entry.reading}]</span>'
@@ -996,7 +1045,14 @@ ruby:hover rt {
                 header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.7;">[{tags_str}]</span>'
             if config.show_frequency and entry.frequency_tags:
                 freq_str = ", ".join(sorted(list(entry.frequency_tags)))
-                header_html += f' <span style="color:{config.color_highlight_word}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">[{freq_str}]</span>'
+                header_html += f'&nbsp;&nbsp;&nbsp;<span style="color:{config.color_highlight_word}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">[{freq_str}]</span>'
+            
+            # --- Add Pitch Info to Header ---
+            if pitch_html_list:
+                separator = f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions}px;">, </span>'
+                pitch_joined = separator.join(pitch_html_list)
+                header_html += f'&nbsp;&nbsp;&nbsp;{pitch_joined}'
+
             if entry.deconjugation_process and config.show_deconjugation:
                 deconj_str = " ← ".join(p for p in entry.deconjugation_process if p)
                 if deconj_str:
@@ -1012,7 +1068,7 @@ ruby:hover rt {
             
             # Sort senses by source first to ensure groupby works correctly
             # (groupby only groups consecutive items, so we need them sorted)
-            sorted_senses = sorted(entry.senses, key=get_source)
+            sorted_senses = sorted(regular_senses, key=get_source)
             
             # Now groupby will properly group all senses from the same source together
             for source, group in groupby(sorted_senses, key=get_source):
@@ -1020,7 +1076,7 @@ ruby:hover rt {
                 if not group_list: continue
                 
                 # Add Source Header
-                if len(entry.senses) > len(group_list): # Only show header if there are multiple sources or mixing occurred? 
+                if len(regular_senses) > len(group_list): # Only show header if there are multiple sources or mixing occurred? 
                     # Actually, always useful to know source if we are supporting yomichan dicts.
                     # But for single dictionary setup, might be noisy. 
                     # Let's show it if source is not "General" or if we have multiple groups.

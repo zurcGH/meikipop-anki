@@ -273,9 +273,18 @@ class Lookup(threading.Thread):
             priority = self._calculate_priority(entry_data, form, match_len, original_lookup, written_form,
                                                 matched_reading)
 
-            # If we've already seen this written_form, skip it (delete the duplicate)
-            # Keep only the first entry for each written_form
+            # If we've already seen this written_form, merge the information
             if written_form in merged_entries:
+                existing = merged_entries[written_form]
+                # Merge senses
+                existing['senses'].extend(list(entry_data['senses']))
+                # Merge tags
+                existing['tags'].update(self._get_misc_tags(entry_data))
+                # Merge frequency tags
+                existing['frequency_tags'].update(self._get_frequency_tags(entry_data))
+                # Update priority if this one is higher?
+                # For now keep max priority? Or sum?
+                # Let's keep existing logic simple.
                 continue
             
             merged_entries[written_form] = {
@@ -374,6 +383,13 @@ class Lookup(threading.Thread):
                          entry.id = len(found_entries) 
                          seen_keys.add(key)
                          found_entries.append(entry)
+                     else:
+                        # Find existing entry and merge
+                         existing = next((e for e in found_entries if (e.written_form, e.reading) == key), None)
+                         if existing:
+                             existing.senses.extend(entry.senses)
+                             existing.tags.update(entry.tags)
+                             existing.frequency_tags.update(entry.frequency_tags)
                  
                  # Break early logic from original code?
                  if found_entries and (len(truncated_lookup) - i) > 2: # Stop scanning if we are 2 chars shorter than longest match

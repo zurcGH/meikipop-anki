@@ -138,6 +138,43 @@ class YomitanClient:
                 })
         
         if not senses:
+            # Check if there are pronunciations (pitch accent) even if no definitions
+            # Some entries might only have pitch info if they are secondary
+            pass
+
+        # Extract Pronunciations (Pitch Accent)
+        pronunciations = item.get('pronunciations', [])
+        for pron in pronunciations:
+            # pron structure: { "dictionary": "...", "dictionaryAlias": "...", "pronunciations": [ { "position": 2, ... } ] }
+            d_name = pron.get('dictionaryAlias') or pron.get('dictionary', 'Unknown')
+            
+            # Format the pitch info strings
+            pitch_glosses = []
+            for p_data in pron.get('pronunciations', []):
+                # Format: "PITCH:{position}"
+                # The reading is usually same as headword reading, or we might need to extract it?
+                # p_data has 'reading' sometimes if it differs?
+                # Let's assume headword reading for now, logic in popup.py usually takes lookup entry reading.
+                # But to be safe, popup logic needs the reading to draw graph.
+                # We can append reading here: "PITCH:{position}:{reading}"
+                # If reading is missing in p_data, use headword reading 'entry.reading'?
+                # But 'entry' is not fully formed yet.
+                # `reading` variable is available in scope (from headword).
+                
+                target_reading = p_data.get('reading') or reading
+                pos = p_data.get('positions')
+                
+                if pos is not None and target_reading:
+                    pitch_glosses.append(f"PITCH:{pos}:{target_reading}")
+            
+            if pitch_glosses:
+                senses.append({
+                    'glosses': pitch_glosses,
+                    'pos': [],
+                    'source': d_name
+                })
+
+        if not senses:
             return None
 
         return DictionaryEntry(
