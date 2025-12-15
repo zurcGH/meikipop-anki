@@ -109,17 +109,22 @@ class Popup(QWidget):
         self.footer_label.linkActivated.connect(self.handle_link_click)
         self.footer_label.setStyleSheet(f"font-family: \"{config.font_family}\"; margin-top: 5px;")
         
-        # Static footer content
-        buttons_html = (
-            '<div style="text-align: center;">'
-            '<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - Alt+A]</a> &nbsp; '
-            '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a> &nbsp; '
-            '<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - Alt+J]</a> &nbsp; '
-            '<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - Alt+D]</a>'
-            '</div>'
-        )
-        self.footer_label.setText(buttons_html)
+        # Static footer content - conditionally show/hide entire footer
+        if config.show_keyboard_shortcuts:
+            buttons_html = (
+                '<div style="text-align: center;">'
+                '<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - Alt+A]</a> &nbsp; '
+                '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a> &nbsp; '
+                '<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - Alt+J]</a> &nbsp; '
+                '<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - Alt+D]</a>'
+                '</div>'
+            )
+            self.footer_label.setText(buttons_html)
+            self.footer_label.show()
+        else:
+            self.footer_label.hide()
         self.content_layout.addWidget(self.footer_label)
+
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
@@ -1048,7 +1053,7 @@ ruby:hover rt {
                 header_html += f'&nbsp;&nbsp;&nbsp;<span style="color:{config.color_highlight_word}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">[{freq_str}]</span>'
             
             # --- Add Pitch Info to Header ---
-            if pitch_html_list:
+            if config.show_pitch_accent and pitch_html_list:
                 separator = f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions}px;">, </span>'
                 pitch_joined = separator.join(pitch_html_list)
                 header_html += f'&nbsp;&nbsp;&nbsp;{pitch_joined}'
@@ -1122,7 +1127,7 @@ ruby:hover rt {
                     def_ratio = len(def_text_calc) / self.def_chars_per_line
                     max_ratio = max(max_ratio, def_ratio)
 
-            definitions_html_final = f'<div style="font-size:{config.font_size_definitions}px;">{full_def_text_html}</div>'
+            definitions_html_final = f'<div style="font-size:{config.font_size_definitions}px; color:{config.color_definitions};">{full_def_text_html}</div>'
             all_html_parts.append(f"{header_html}{definitions_html_final}")
 
         full_html = "".join(all_html_parts)
@@ -1285,6 +1290,22 @@ ruby:hover rt {
         # By setting is_calibrated to False, the main loop will automatically
         # run _calibrate_empirically() again with the new font settings.
         self.is_calibrated = False
+        
+        # Update footer label to reflect keyboard shortcuts setting
+        if config.show_keyboard_shortcuts:
+            buttons_html = (
+                '<div style="text-align: center;">'
+                '<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - Alt+A]</a> &nbsp; '
+                '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a> &nbsp; '
+                '<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - Alt+J]</a> &nbsp; '
+                '<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - Alt+D]</a>'
+                '</div>'
+            )
+            self.footer_label.setText(buttons_html)
+            self.footer_label.show()
+        else:
+            self.footer_label.hide()
+
 
     def _store_active_window_on_mac(self):
         """Store the currently active window for focus restoration (macOS only)."""

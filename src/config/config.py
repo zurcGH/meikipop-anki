@@ -22,7 +22,10 @@ class Config:
         return cls._instance
 
     def __init__(self):
-        self._load()
+        if not self._initialized:
+            self._load()
+            self._initialized = True
+
 
     def _load(self):
         config = configparser.ConfigParser()
@@ -51,16 +54,19 @@ class Config:
                 'show_pos': 'false',
                 'show_tags': 'false',
                 'show_frequency': 'false',
+                'show_pitch_accent': 'true',
                 'color_background': '#2E2E2E',
                 'color_foreground': '#F0F0F0',
                 'color_highlight_word': '#88D8FF',
                 'color_highlight_reading': '#90EE90',
+                'color_definitions': '#D0D0D0',
                 'background_opacity': '245',
                 'background_opacity': '245',
                 'background_opacity': '245',
                 'popup_position_mode': 'flip_vertically',
                 'max_width': '500',
-                'max_height': '400'
+                'max_height': '400',
+                'show_keyboard_shortcuts': 'true'
             },
             'Anki': {
                 'deck_name': 'Default',
@@ -107,15 +113,18 @@ class Config:
         self.show_pos = config.getboolean('Theme', 'show_pos')
         self.show_tags = config.getboolean('Theme', 'show_tags')
         self.show_frequency = config.getboolean('Theme', 'show_frequency', fallback=False)
+        self.show_pitch_accent = config.getboolean('Theme', 'show_pitch_accent', fallback=True)
         self.color_background = config.get('Theme', 'color_background')
         self.color_foreground = config.get('Theme', 'color_foreground')
         self.color_highlight_word = config.get('Theme', 'color_highlight_word')
         self.color_highlight_reading = config.get('Theme', 'color_highlight_reading')
+        self.color_definitions = config.get('Theme', 'color_definitions', fallback='#D0D0D0')
         self.background_opacity = config.getint('Theme', 'background_opacity')
         self.background_opacity = config.getint('Theme', 'background_opacity')
         self.popup_position_mode = config.get('Theme', 'popup_position_mode')
         self.max_width = config.getint('Theme', 'max_width', fallback=500)
         self.max_height = config.getint('Theme', 'max_height', fallback=400)
+        self.show_keyboard_shortcuts = config.getboolean('Theme', 'show_keyboard_shortcuts', fallback=True)
 
         self.anki_deck_name = config.get('Anki', 'deck_name', fallback='Default')
         self.anki_model_name = config.get('Anki', 'model_name', fallback='Basic')
@@ -153,14 +162,17 @@ class Config:
             'show_pos': str(self.show_pos).lower(),
             'show_tags': str(self.show_tags).lower(),
             'show_frequency': str(self.show_frequency).lower(),
+            'show_pitch_accent': str(self.show_pitch_accent).lower(),
             'color_background': self.color_background,
             'color_foreground': self.color_foreground,
             'color_highlight_word': self.color_highlight_word,
             'color_highlight_reading': self.color_highlight_reading,
+            'color_definitions': self.color_definitions,
             'background_opacity': str(self.background_opacity),
             'popup_position_mode': self.popup_position_mode,
             'max_width': str(self.max_width),
-            'max_height': str(self.max_height)
+            'max_height': str(self.max_height),
+            'show_keyboard_shortcuts': str(self.show_keyboard_shortcuts).lower()
         }
         config['Anki'] = {
             'deck_name': self.anki_deck_name,

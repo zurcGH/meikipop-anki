@@ -14,21 +14,25 @@ THEMES = {
     "Nazeka": {
         "color_background": "#2E2E2E", "color_foreground": "#F0F0F0",
         "color_highlight_word": "#88D8FF", "color_highlight_reading": "#90EE90",
+        "color_definitions": "#D0D0D0",
         "background_opacity": 245,
     },
     "Celestial Indigo": {
         "color_background": "#281E50", "color_foreground": "#EAEFF5",
         "color_highlight_word": "#D4C58A", "color_highlight_reading": "#B5A2D4",
+        "color_definitions": "#E0DDE8",
         "background_opacity": 245,
     },
     "Neutral Slate": {
         "color_background": "#5D5C5B", "color_foreground": "#EFEBE8",
         "color_highlight_word": "#A3B8A3", "color_highlight_reading": "#A3B8A3",
+        "color_definitions": "#E5E1DE",
         "background_opacity": 245,
     },
     "Academic": {
         "color_background": "#FDFBF7", "color_foreground": "#212121",
         "color_highlight_word": "#8C2121", "color_highlight_reading": "#005A9C",
+        "color_definitions": "#c3c3c3",
         "background_opacity": 245,
     },
     "Custom": {}
@@ -107,7 +111,8 @@ class SettingsDialog(QDialog):
         theme_layout.addRow(QLabel("Customize Colors:"))
         self.color_widgets = {}
         color_settings_map = {"Background": "color_background", "Foreground": "color_foreground",
-                              "Highlight Word": "color_highlight_word", "Highlight Reading": "color_highlight_reading"}
+                              "Highlight Word": "color_highlight_word", "Highlight Reading": "color_highlight_reading",
+                              "Definitions": "color_definitions"}
         for name, key in color_settings_map.items():
             btn = QPushButton(getattr(config, key))
             btn.clicked.connect(lambda _, k=key, b=btn: self.pick_color(k, b))
@@ -153,10 +158,18 @@ class SettingsDialog(QDialog):
         self.show_frequency_check = QCheckBox()
         self.show_frequency_check.setChecked(config.show_frequency)
         theme_layout.addRow("  Show Frequency:", self.show_frequency_check)
+        self.show_pitch_accent_check = QCheckBox()
+        self.show_pitch_accent_check.setChecked(config.show_pitch_accent)
+        self.show_pitch_accent_check.setToolTip("Show pitch accent information in the popup header.")
+        theme_layout.addRow("  Show Pitch Accent:", self.show_pitch_accent_check)
         self.anki_hover_status_check = QCheckBox()
         self.anki_hover_status_check.setChecked(config.anki_show_hover_status)
         self.anki_hover_status_check.setToolTip("Show a small indicator when hovering if the word is already in your Anki deck.")
         theme_layout.addRow("  Show Anki Hover Status:", self.anki_hover_status_check)
+        self.show_keyboard_shortcuts_check = QCheckBox()
+        self.show_keyboard_shortcuts_check.setChecked(config.show_keyboard_shortcuts)
+        self.show_keyboard_shortcuts_check.setToolTip("Show keyboard shortcuts in the popup footer (Alt+A, Alt+C, etc.).")
+        theme_layout.addRow("  Show Keyboard Shortcuts:", self.show_keyboard_shortcuts_check)
         theme_group.setLayout(theme_layout)
         layout.addWidget(theme_group)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -213,7 +226,9 @@ class SettingsDialog(QDialog):
         config.show_pos = self.show_pos_check.isChecked()
         config.show_tags = self.show_tags_check.isChecked()
         config.show_frequency = self.show_frequency_check.isChecked()
+        config.show_pitch_accent = self.show_pitch_accent_check.isChecked()
         config.anki_show_hover_status = self.anki_hover_status_check.isChecked()
+        config.show_keyboard_shortcuts = self.show_keyboard_shortcuts_check.isChecked()
         selected_friendly_name = self.popup_position_combo.currentText()
         config.popup_position_mode = self.popup_mode_map.get(selected_friendly_name, "flip_vertically")
         config.theme_name = self.theme_combo.currentText()
