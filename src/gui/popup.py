@@ -214,10 +214,11 @@ class Popup(QWidget):
         for screen in QApplication.screens():
             virtual_geometry = virtual_geometry.united(screen.geometry())
         
-        self.guard.setGeometry(virtual_geometry)
-        self.guard.show()
-        # Ensure popup is above the guard
-        self.raise_()
+        if config.prevent_background_scroll:
+            self.guard.setGeometry(virtual_geometry)
+            self.guard.show()
+            # Ensure popup is above the guard
+            self.raise_()
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1147,7 +1148,12 @@ ruby:hover rt {
             if entry.deconjugation_process and config.show_deconjugation:
                 deconj_str = " ← ".join(p for p in entry.deconjugation_process if p)
                 if deconj_str:
-                    header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">({deconj_str})</span>'
+                    if config.show_deconjugation_below:
+                        # New line below the word
+                         header_html += f'<div style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.8; margin-top: 2px;">({deconj_str})</div>'
+                    else:
+                        # Inline
+                        header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">({deconj_str})</span>'
             # Group senses by source (preserves order)
             from itertools import groupby
             

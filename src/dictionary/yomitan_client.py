@@ -118,6 +118,18 @@ class YomitanClient:
             
             dict_name = target_def.get('dictionaryAlias') or target_def.get('dictionary', 'Unknown')
             
+            # Extract POS from definition tags (Yomitan style)
+            # e.g. [{'name': 'n', 'category': 'partOfSpeech', ...}]
+            def_pos = []
+            for t in target_def.get('tags', []):
+                if isinstance(t, dict):
+                    if t.get('category') == 'partOfSpeech':
+                        def_pos.append(t.get('name'))
+                elif isinstance(t, str):
+                    # fallback if plain string
+                    if t.lower() in ['n', 'v1', 'v5', 'adj', 'adj-i']:
+                        def_pos.append(t)
+            
             # Glosses from 'entries'
             glosses = []
             def_entries = target_def.get('entries', [])
@@ -133,7 +145,7 @@ class YomitanClient:
             if glosses:
                 senses.append({
                     'glosses': glosses,
-                    'pos': [], # POS is often at headword level in Yomitan API result
+                    'pos': def_pos, # Use specific POS from this definition
                     'source': dict_name
                 })
         
@@ -152,15 +164,6 @@ class YomitanClient:
             pitch_glosses = []
             for p_data in pron.get('pronunciations', []):
                 # Format: "PITCH:{position}"
-                # The reading is usually same as headword reading, or we might need to extract it?
-                # p_data has 'reading' sometimes if it differs?
-                # Let's assume headword reading for now, logic in popup.py usually takes lookup entry reading.
-                # But to be safe, popup logic needs the reading to draw graph.
-                # We can append reading here: "PITCH:{position}:{reading}"
-                # If reading is missing in p_data, use headword reading 'entry.reading'?
-                # But 'entry' is not fully formed yet.
-                # `reading` variable is available in scope (from headword).
-                
                 target_reading = p_data.get('reading') or reading
                 pos = p_data.get('positions')
                 
@@ -173,9 +176,101 @@ class YomitanClient:
                     'pos': [],
                     'source': d_name
                 })
+        
+        # --- Post-processing: Extract POS from ALL Headwords ---
+        # Yomitan often puts POS in 'wordClasses' of the headword.
+        # We also check 'tags' for common POS markers if wordClasses is empty.
+        all_pos = set()
+        
+        # 1. Collect from wordClasses of all headwords
+        for h in headwords:
+            for wc in h.get('wordClasses', []):
+                all_pos.add(wc)
+                
+            # 2. Heuristic: Check tags for common POS indicators if they look like POS
+            for t in h.get('tags', []):
+                tag_name = t.get('name', t) if isinstance(t, dict) else t
+                if isinstance(tag_name, str):
+                    # Common JMdict POS tags are often short codes or explicit names
+                    lower_t = tag_name.lower()
+                    if lower_t in ['n', 'noun', 'v1', 'v5', 'adj-i', 'adj-na', 'adv', 'uk', 'vk', 'vs']:
+                         all_pos.add(tag_name)
+
+        sorted_pos = sorted(list(all_pos))
+        for sense in senses:
+            is_pitch = any("PITCH:" in g for g in sense.get('glosses', []))
+            if not is_pitch:
+                 current_pos = sense.get('pos', [])
+                 # Union and strict deduplication
+                 new_pos = sorted(list(set(current_pos + sorted_pos)))
+                 sense['pos'] = new_pos
 
         if not senses:
             return None
+
+        # --- Extract Deconjugation Process from ALL Headwords ---
+        deconjugation_process = []
+        for h in headwords:
+            sources = h.get('sources', [])
+            for src in sources:
+                # content = src.get('content') # e.g. "tabemashita"
+                # Check 'reasons' or 'rules' or 'deinflectionRules'
+                reasons = src.get('reasons') or src.get('rules') or []
+                if isinstance(reasons, list):
+                    for r in reasons:
+                        if r not in deconjugation_process:
+                             deconjugation_process.append(r)
+        
+        if not deconjugation_process:
+            # Fallback A: Check 'inflectionRuleChainCandidates' (Yomitan API specific)
+            # This contains the algorithmic rules used to deinflect the term.
+            candidates = item.get('inflectionRuleChainCandidates', [])
+            
+            path_strings = []
+            for candidate in candidates:
+                rules = candidate.get('inflectionRules', [])
+                # Extract rule names for this specific candidate chain
+                # Replace standard hyphen with non-breaking hyphen to prevent wrapping (e.g. "- \n te")
+                chain_steps = [r.get('name').replace('-', '&#8209;') for r in rules if r.get('name')]
+                
+                if chain_steps:
+                    # User requested format: "passive < tara"
+                    # We reverse it? No, usually rules are applied Source -> Target or Target -> Source?
+                    # API returns rules in order of application or un-application?
+                    # Usually "Tabemashita" -> [Polite, Past].
+                    # If we show "Polite < Past", it implies order.
+                    # User example: "passive < tara < potential".
+                    # Let's assumes API order is correct.
+                    # ESCAPE HEADERS for HTML display in Popup
+                    path_str = " &lt; ".join(chain_steps)
+                    if path_str not in path_strings:
+                        path_strings.append(path_str)
+            
+            if path_strings:
+                # Join multiple ambiguous paths with " / "
+                final_str = " / ".join(path_strings)
+                # We wrap in a single-element list so the Popup's " ← ".join() 
+                # effectively does nothing to our internal formatting.
+                deconjugation_process = [final_str]
+        
+        if not deconjugation_process:
+            # Fallback B: if no reasons/rules found (api quirk?), but text differs, show "from original"
+            for h in headwords:
+                sources = h.get('sources', [])
+                for src in sources:
+                     orig = src.get('originalText', '').strip()
+                     deinf = src.get('deinflectedText', '').strip()
+                     
+                     logger.info(f"[YomitanDebug] Checking src: orig='{orig}', deinf='{deinf}'")
+                     
+                     # If they differ and deinflected matches our entry headword (approx), it's a valid deinflection
+                     if orig and deinf and orig != deinf:
+                         deconjugation_process.append(f"from {orig}")
+                         logger.info(f"[YomitanDebug] Added fallback deconj: from {orig}")
+                         break # Only show one primary source
+        
+        # Convert to tuple for DictionaryEntry
+        deconjugation_tuple = tuple(deconjugation_process)
 
         return DictionaryEntry(
             id=index, # arbitrary ID
@@ -184,7 +279,5 @@ class YomitanClient:
             senses=senses,
             tags=tags,
             frequency_tags=frequency_tags,
-            deconjugation_process=() # API doesn't return deinflection steps easily in this view (it does in "headwords.sources")
-            # "sources": [ { "deinflectedText": "...", "transformedText": "..." } ]
-            # We could extract it.
+            deconjugation_process=deconjugation_tuple
         )

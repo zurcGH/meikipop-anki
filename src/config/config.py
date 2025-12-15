@@ -66,7 +66,8 @@ class Config:
                 'popup_position_mode': 'flip_vertically',
                 'max_width': '500',
                 'max_height': '400',
-                'show_keyboard_shortcuts': 'true'
+                'show_keyboard_shortcuts': 'true',
+                'prevent_background_scroll': 'true'
             },
             'Anki': {
                 'deck_name': 'Default',
@@ -110,6 +111,7 @@ class Config:
         self.font_size_header = config.getint('Theme', 'font_size_header')
         self.compact_mode = config.getboolean('Theme', 'compact_mode')
         self.show_deconjugation = config.getboolean('Theme', 'show_deconjugation')
+        self.show_deconjugation_below = config.getboolean('Theme', 'show_deconjugation_below', fallback=False)
         self.show_pos = config.getboolean('Theme', 'show_pos')
         self.show_tags = config.getboolean('Theme', 'show_tags')
         self.show_frequency = config.getboolean('Theme', 'show_frequency', fallback=False)
@@ -125,6 +127,7 @@ class Config:
         self.max_width = config.getint('Theme', 'max_width', fallback=500)
         self.max_height = config.getint('Theme', 'max_height', fallback=400)
         self.show_keyboard_shortcuts = config.getboolean('Theme', 'show_keyboard_shortcuts', fallback=True)
+        self.prevent_background_scroll = config.getboolean('Theme', 'prevent_background_scroll', fallback=True)
 
         self.anki_deck_name = config.get('Anki', 'deck_name', fallback='Default')
         self.anki_model_name = config.get('Anki', 'model_name', fallback='Basic')
@@ -159,6 +162,7 @@ class Config:
             'font_size_header': str(self.font_size_header),
             'compact_mode': str(self.compact_mode).lower(),
             'show_deconjugation': str(self.show_deconjugation).lower(),
+            'show_deconjugation_below': str(self.show_deconjugation_below).lower(),
             'show_pos': str(self.show_pos).lower(),
             'show_tags': str(self.show_tags).lower(),
             'show_frequency': str(self.show_frequency).lower(),
@@ -172,7 +176,8 @@ class Config:
             'popup_position_mode': self.popup_position_mode,
             'max_width': str(self.max_width),
             'max_height': str(self.max_height),
-            'show_keyboard_shortcuts': str(self.show_keyboard_shortcuts).lower()
+            'show_keyboard_shortcuts': str(self.show_keyboard_shortcuts).lower(),
+            'prevent_background_scroll': str(self.prevent_background_scroll).lower()
         }
         config['Anki'] = {
             'deck_name': self.anki_deck_name,
