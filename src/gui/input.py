@@ -160,6 +160,7 @@ class InputLoop(threading.Thread):
             self.scroll_dy = 0
         return delta
 
+
     def run(self):
         logger.debug("Input thread started.")
         last_mouse_pos = (0, 0)

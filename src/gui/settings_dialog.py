@@ -14,25 +14,25 @@ THEMES = {
     "Nazeka": {
         "color_background": "#2E2E2E", "color_foreground": "#F0F0F0",
         "color_highlight_word": "#88D8FF", "color_highlight_reading": "#90EE90",
-        "color_definitions": "#D0D0D0",
+        "color_definitions": "#d4d4d4",
         "background_opacity": 245,
     },
     "Celestial Indigo": {
         "color_background": "#281E50", "color_foreground": "#EAEFF5",
-        "color_highlight_word": "#D4C58A", "color_highlight_reading": "#B5A2D4",
+        "color_highlight_word": "#D4C58A", "color_highlight_reading": "#c3afe5",
         "color_definitions": "#E0DDE8",
         "background_opacity": 245,
     },
     "Neutral Slate": {
         "color_background": "#5D5C5B", "color_foreground": "#EFEBE8",
-        "color_highlight_word": "#A3B8A3", "color_highlight_reading": "#A3B8A3",
-        "color_definitions": "#E5E1DE",
+        "color_highlight_word": "#b3d4b3", "color_highlight_reading": "#b3d4b3",
+        "color_definitions": "#dedede",
         "background_opacity": 245,
     },
     "Academic": {
         "color_background": "#FDFBF7", "color_foreground": "#212121",
         "color_highlight_word": "#8C2121", "color_highlight_reading": "#005A9C",
-        "color_definitions": "#c3c3c3",
+        "color_definitions": "#585858",
         "background_opacity": 245,
     },
     "Custom": {}
@@ -184,11 +184,19 @@ class SettingsDialog(QDialog):
 
     def _apply_theme(self, theme_name):
         if theme_name in THEMES and theme_name != "Custom":
-            theme_data = THEMES[theme_name]
-            for key, value in theme_data.items():
-                setattr(config, key, value)
-            self._update_color_buttons()
-            self.opacity_slider.setValue(config.background_opacity)
+            # Block signals to prevent feedback loop from _mark_as_custom
+            self.opacity_slider.blockSignals(True)
+            self.theme_combo.blockSignals(True)
+            try:
+                theme_data = THEMES[theme_name]
+                for key, value in theme_data.items():
+                    setattr(config, key, value)
+                self._update_color_buttons()
+                self.opacity_slider.setValue(config.background_opacity)
+                self.popup_window.reapply_settings()
+            finally:
+                self.opacity_slider.blockSignals(False)
+                self.theme_combo.blockSignals(False)
 
     def _update_color_buttons(self):
         for key, btn in self.color_widgets.items():
@@ -204,6 +212,7 @@ class SettingsDialog(QDialog):
             setattr(config, key, color.name())
             self._update_color_buttons()
             self._mark_as_custom()
+            self.popup_window.reapply_settings()
 
     def save_and_accept(self):
         # Update OCR Provider

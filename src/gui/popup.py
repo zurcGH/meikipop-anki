@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
 from PyQt6.QtCore import QTimer, QPoint, QSize
 from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal, QRect
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea
 
@@ -30,9 +31,52 @@ if IS_MACOS:
 logger = logging.getLogger(__name__)
 
 
+class ScrollGuard(QWidget):
+    """
+    Transparent full-screen widget that sits behind the popup to capture
+    mouse events (scrolls and clicks) preventing them from reaching the
+    background application.
+    """
+    def __init__(self, popup):
+        # Explicitly no parent to ensure top-level window
+        super().__init__(None)
+        self.popup = popup
+        self.setWindowFlags(
+            Qt.WindowType.Tool | 
+            Qt.WindowType.FramelessWindowHint | 
+            Qt.WindowType.WindowStaysOnTopHint
+        )
+        # Disable per-pixel transparency (which causes click-through at low alpha)
+        # self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) 
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        
+        # Use simple Window-level opacity. 1% is visible enough to OS to catch clicks
+        # but invisible enough to user.
+        self.setWindowOpacity(0.01)
+        self.setStyleSheet("background: black;")
+    
+    def showEvent(self, event):
+        super().showEvent(event)
+
+    def wheelEvent(self, event):
+        # Forward scroll to popup
+        delta = event.angleDelta().y()
+        self.popup.manual_scroll(delta)
+        event.accept()
+
+    def mousePressEvent(self, event):
+        # Any click on the guard (which means outside the popup) should dismiss
+        self.popup.hide()
+
+
 class Popup(QWidget):
     def __init__(self, shared_state, input_loop):
         super().__init__()
+        
+        # Guard window for scroll isolation
+        self.guard = ScrollGuard(self)
+
+        
         self._latest_data = None
         self._latest_context = None
         self._last_latest_data = None
@@ -140,6 +184,7 @@ class Popup(QWidget):
         self.presence_label.hide()
         self.content_layout.addWidget(self.presence_label)
 
+
         self._last_presence_key = None
 
         self.hide()
@@ -149,11 +194,52 @@ class Popup(QWidget):
             self.add_to_anki(manual_crop=True)
         elif url == "copy":
             self.copy_to_clipboard()
-        elif url == "deepl":
-            self.open_deepl()
         elif url == "jisho":
             self.open_jisho()
+        elif url == "deepl":
+            self.open_deepl()
 
+    def wheelEvent(self, event):
+        """
+        Consume wheel events to prevent them from propagating to the window underneath
+        (e.g., the browser). The internal QScrollArea will still handle its own events
+        because it receives them before they bubble up to this parent widget.
+        """
+        event.accept()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Calculate the union of all screen geometries to cover everything
+        virtual_geometry = QRect()
+        for screen in QApplication.screens():
+            virtual_geometry = virtual_geometry.united(screen.geometry())
+        
+        self.guard.setGeometry(virtual_geometry)
+        self.guard.show()
+        # Ensure popup is above the guard
+        self.raise_()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.guard.hide()
+
+    def manual_scroll(self, dy):
+        """
+        Called by ScrollGuard when it catches a wheel event.
+        dy is in degrees (usually +/- 120 per notch).
+        """
+        scroll_bar = self.scroll_area.verticalScrollBar()
+        # In Qt wheel event, positive delta is usually "forward/away" (UP).
+        # ScrollBar value: 0 is top. Increasing value moves down.
+        # So UP event (positive delta) should DECREASE scroll bar value.
+        scroll_bar.setValue(scroll_bar.value() - dy)
+
+    def mousePressEvent(self, event):
+        # Click on the popup itself
+        # If we clicked outside the content but inside the widget bounds (unlikely with this layout)
+        # we might want to close? But usually default behavior is fine.
+        super().mousePressEvent(event)
+        
     def add_to_anki(self, manual_crop=True):
         logger.info(f"Add to Anki clicked (manual_crop={manual_crop})")
 
