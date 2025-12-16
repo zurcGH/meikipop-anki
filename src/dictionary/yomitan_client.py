@@ -40,19 +40,65 @@ class YomitanClient:
                 
             data = response.json()
             # Response: { "dictionaryEntries": [ ... ], "originalTextLength": ... }
+            original_text_length = data.get('originalTextLength', 0)
             
             raw_entries = data.get('dictionaryEntries', [])
             
             for idx, raw_entry in enumerate(raw_entries):
                 entry = self._convert_api_entry(raw_entry, term, idx)
                 if entry:
+                    if original_text_length > 0:
+                        entry.match_len = original_text_length
                     entries.append(entry)
                     
         except Exception as e:
             logger.error(f"Error querying Yomitan API: {e}")
             return []
             
-        return entries
+        # Deduplicate entries
+        # Deduplicate entries by HEADWORD (written + reading)
+        # Merge contents of duplicates into the first occurrence
+        unique_map = {} # (written, reading) -> entry
+        
+        for entry in entries:
+            key = (entry.written_form, entry.reading)
+            
+            if key in unique_map:
+                seen = unique_map[key]
+                
+                # Merge Tags & Frequencies
+                seen.tags.update(entry.tags)
+                seen.frequency_tags.update(entry.frequency_tags)
+                
+                # Merge Deconjugation (prefer existing if present, else take new)
+                if not seen.deconjugation_process and entry.deconjugation_process:
+                    seen.deconjugation_process = entry.deconjugation_process
+                    
+                # Merge Senses (Deduplicate based on glosses)
+                for new_sense in entry.senses:
+                    new_glosses = new_sense.get('glosses')
+                    
+                    is_sense_present = False
+                    for existing_sense in seen.senses:
+                        if existing_sense.get('glosses') == new_glosses:
+                            # Match found! Merge metadata
+                            existing_current_pos = existing_sense.get('pos', [])
+                            new_sense_pos = new_sense.get('pos', [])
+                            merged_pos = sorted(list(set(existing_current_pos + new_sense_pos)))
+                             
+                            existing_sense['pos'] = merged_pos
+                            # Optional: Merge source? "SourceA, SourceB"? 
+                            # For now, keep original source or maybe just ignore diffs to keep clean.
+                            is_sense_present = True
+                            break
+                    
+                    if not is_sense_present:
+                        seen.senses.append(new_sense)
+                        
+            else:
+                unique_map[key] = entry
+                
+        return list(unique_map.values())
 
     def _convert_api_entry(self, item: Dict[str, Any], lookup_term: str, index: int) -> Optional[DictionaryEntry]:
         """
@@ -94,20 +140,14 @@ class YomitanClient:
                  tags.add(wc)
 
         frequency_tags = set()
-        freq_map = {}
         frequencies = item.get('frequencies', [])
         for f in frequencies:
             # f: { dictionary: "...", frequency: 123, ... }
             d_name = f.get('dictionaryAlias') or f.get('dictionary', '')
             val = f.get('displayValue') or f.get('frequency')
             if d_name and val:
-                if d_name not in freq_map:
-                    freq_map[d_name] = []
-                if str(val) not in freq_map[d_name]:
-                    freq_map[d_name].append(str(val))
-        
-        for d_name, vals in freq_map.items():
-            frequency_tags.add(f"{d_name}: {', '.join(vals)}")
+                # Store each frequency as its own entry (not grouped)
+                frequency_tags.add(f"{d_name}: {val}")
 
         # Senses
         senses = []
@@ -118,17 +158,16 @@ class YomitanClient:
             
             dict_name = target_def.get('dictionaryAlias') or target_def.get('dictionary', 'Unknown')
             
-            # Extract POS from definition tags (Yomitan style)
-            # e.g. [{'name': 'n', 'category': 'partOfSpeech', ...}]
+            # Extract POS and other tags from definition tags (Yomitan style)
+            # e.g. [{'name': 'n', 'category': 'partOfSpeech', ...}, {'name': 'hon', 'category': 'misc', ...}]
             def_pos = []
             for t in target_def.get('tags', []):
                 if isinstance(t, dict):
-                    if t.get('category') == 'partOfSpeech':
-                        def_pos.append(t.get('name'))
+                    tag_name = t.get('name')
+                    if tag_name:
+                        def_pos.append(tag_name)
                 elif isinstance(t, str):
-                    # fallback if plain string
-                    if t.lower() in ['n', 'v1', 'v5', 'adj', 'adj-i']:
-                        def_pos.append(t)
+                    def_pos.append(t)
             
             # Glosses from 'entries'
             glosses = []
@@ -143,11 +182,23 @@ class YomitanClient:
                     glosses.append(str(de))
             
             if glosses:
-                senses.append({
-                    'glosses': glosses,
-                    'pos': def_pos, # Use specific POS from this definition
-                    'source': dict_name
-                })
+                # Deduplicate Senses within this entry
+                # (Yomitan can return split definitions that are actually identical)
+                is_existing = False
+                for s in senses:
+                    if s['glosses'] == glosses:
+                        # Append source if different? For now, just dedup.
+                        # Merge POS triggers
+                        s['pos'] = sorted(list(set(s['pos'] + def_pos)))
+                        is_existing = True
+                        break
+                
+                if not is_existing:
+                    senses.append({
+                        'glosses': glosses,
+                        'pos': def_pos, # Use specific POS from this definition
+                        'source': dict_name
+                    })
         
         if not senses:
             # Check if there are pronunciations (pitch accent) even if no definitions
@@ -163,12 +214,13 @@ class YomitanClient:
             # Format the pitch info strings
             pitch_glosses = []
             for p_data in pron.get('pronunciations', []):
-                # Format: "PITCH:{position}"
+                # Format: "PITCH:[position]:reading"
                 target_reading = p_data.get('reading') or reading
                 pos = p_data.get('positions')
                 
                 if pos is not None and target_reading:
-                    pitch_glosses.append(f"PITCH:{pos}:{target_reading}")
+                    # Wrap position in brackets to match Yomitan format
+                    pitch_glosses.append(f"PITCH:[{pos}]:{target_reading}")
             
             if pitch_glosses:
                 senses.append({

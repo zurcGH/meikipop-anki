@@ -23,6 +23,7 @@ class DictionaryEntry:
     frequency_tags: Set[str]
     deconjugation_process: tuple
     priority: float = 0.0
+    match_len: int = 0
 
 class Dictionary:
     def __init__(self):

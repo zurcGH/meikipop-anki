@@ -146,9 +146,23 @@ class InputLoop(threading.Thread):
         self.scroll_dy = 0
         self.scroll_lock = threading.Lock()
         
-        # Start mouse listener for scroll events
-        self.mouse_listener = mouse.Listener(on_scroll=self.on_scroll)
+        # Track mouse button states
+        self.mouse_buttons_pressed = set()
+        self.mouse_button_lock = threading.Lock()
+        
+        # Start mouse listener for scroll and click events
+        self.mouse_listener = mouse.Listener(
+            on_scroll=self.on_scroll,
+            on_click=self.on_click
+        )
         self.mouse_listener.start()
+
+    def on_click(self, x, y, button, pressed):
+        with self.mouse_button_lock:
+            if pressed:
+                self.mouse_buttons_pressed.add(button)
+            else:
+                self.mouse_buttons_pressed.discard(button)
 
     def on_scroll(self, x, y, dx, dy):
         with self.scroll_lock:
@@ -208,6 +222,23 @@ class InputLoop(threading.Thread):
                 config.auto_scan_mode and config.auto_scan_mode_lookups_without_hotkey)
 
     def is_key_pressed(self, key_str: str) -> bool:
+        key_lower = key_str.lower()
+        
+        # Check for mouse button shortcuts (e.g., "mouse4", "mouse5", "xbutton1", "xbutton2")
+        mouse_button_map = {
+            'mouse4': mouse.Button.x1,
+            'mouse5': mouse.Button.x2,
+            'xbutton1': mouse.Button.x1,
+            'xbutton2': mouse.Button.x2,
+            'middlemouse': mouse.Button.middle,
+            'mouse3': mouse.Button.middle,
+        }
+        
+        if key_lower in mouse_button_map:
+            with self.mouse_button_lock:
+                return mouse_button_map[key_lower] in self.mouse_buttons_pressed
+        
+        # Otherwise, fall back to keyboard check
         return self.keyboard_controller.is_key_pressed(key_str)
 
     def reapply_settings(self):

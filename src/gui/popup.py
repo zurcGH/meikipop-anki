@@ -20,6 +20,7 @@ from src.dictionary.lookup import DictionaryEntry
 from src.gui.magpie_manager import magpie_manager
 from src.gui.region_selector import RegionSelector
 from src.utils.pitch_renderer import render_pitch_html
+from src.utils.window_info import get_active_window_title
 
 # macOS-specific imports for focus management
 if IS_MACOS:
@@ -29,6 +30,41 @@ if IS_MACOS:
         Quartz = None
 
 logger = logging.getLogger(__name__)
+
+
+def group_frequency_tags(frequency_tags):
+    """Groups frequency tags by dictionary name for popup display.
+    Input: {"JPDB: 123", "JPDB: 456", "VN: 789"}
+    Output: "JPDB: 123, 456, VN: 789"
+    Values are sorted in ascending order (lowest/most frequent first).
+    """
+    if not frequency_tags:
+        return ""
+    freq_map = {}
+    for ft in frequency_tags:
+        if ":" in ft:
+            parts = ft.split(":", 1)
+            d_name = parts[0].strip()
+            val = parts[1].strip()
+            if d_name not in freq_map:
+                freq_map[d_name] = []
+            freq_map[d_name].append(val)
+        else:
+            freq_map[ft] = []
+    
+    result_parts = []
+    for d_name, vals in sorted(freq_map.items()):
+        if vals:
+            # Sort values numerically (ascending order - lowest first)
+            import re
+            def extract_num(v):
+                nums = re.findall(r'\d+', v)
+                return int(nums[0]) if nums else float('inf')
+            sorted_vals = sorted(vals, key=extract_num)
+            result_parts.append(f"{d_name}: {', '.join(sorted_vals)}")
+        else:
+            result_parts.append(d_name)
+    return ", ".join(result_parts)
 
 
 class ScrollGuard(QWidget):
@@ -255,19 +291,21 @@ class Popup(QWidget):
         # Duplicate guard before any UI interaction (per-word, not per-sentence)
         entry = latest_data[0]
         dedup_key = (entry.written_form or entry.reading or "").strip()
-        dedup_tag = None
-
-        if dedup_key:
-            from src.utils.anki import AnkiConnect
-            anki = AnkiConnect(config.anki_url)
-            existing_notes, dedup_tag = self._find_anki_notes_for_key(dedup_key, anki=anki)
+        
+        # User Request: "Detect Duplicates" setting should control whether we BLOCK creation.
+        # checking config.anki_show_hover_status currently controls the hover label, 
+        # but user wants it to also control this blocking behavior.
+        if config.anki_show_hover_status and dedup_key:
+            from src.dictionary.anki_client import AnkiClient
+            anki = AnkiClient(config.anki_url)
+            existing_notes, _ = self._find_anki_notes_for_key(dedup_key, anki=anki)
             if existing_notes:
-                msg = f"Already in Anki: {dedup_key}"
-                self._show_status_message(msg)
+                self._show_status_message("Duplicate: Already in Anki")
+                logger.info(f"Skipping add_to_anki for '{dedup_key}' - duplicate found")
                 return
         
         crop_rect = None
-        if manual_crop:
+        if config.anki_enable_screenshot and manual_crop:
             self.hide_popup()
             QApplication.processEvents()
             time.sleep(0.2)
@@ -278,12 +316,13 @@ class Popup(QWidget):
                 logger.info("Manual crop cancelled")
                 return
             self.last_manual_crop_rect = crop_rect
-        else:
+        elif config.anki_enable_screenshot:
             # Reuse last manual crop if user selects then presses Alt+A
             crop_rect = self.last_manual_crop_rect
+        # else: screenshot disabled, crop_rect stays None
         
         logger.info("Spawning Anki add thread")
-        threading.Thread(target=self._add_to_anki_thread, args=(crop_rect, latest_context, latest_data, dedup_tag)).start()
+        threading.Thread(target=self._add_to_anki_thread, args=(crop_rect, latest_context, latest_data)).start()
 
     def _show_status_message(self, message: str, duration_ms: int = 2000):
         self.status_label.setText(message)
@@ -305,11 +344,22 @@ class Popup(QWidget):
         self.presence_label.setText(text)
         self.presence_label.show()
 
-    def _dedup_tag_for_key(self, dedup_key: str) -> Optional[str]:
-        if not dedup_key:
-            return None
-        dedup_hash = hashlib.sha1(dedup_key.encode("utf-8")).hexdigest()[:12]
-        return f"mp_word_{dedup_hash}"
+    def _build_anki_tags(self, document_title: str) -> str:
+        """Build space-separated tag string for Anki cards."""
+        import re
+        tags = []
+        if config.anki_add_meikipop_tag:
+            tags.append("meikipop")
+        if document_title:
+            # Sanitize: Anki tags can't have spaces, replace with underscores
+            sanitized = re.sub(r'\s+', '_', document_title.strip())
+            # Remove other problematic characters
+            sanitized = re.sub(r'[^\w\-_]', '', sanitized)
+            if sanitized:
+                tags.append(sanitized)
+        return " ".join(tags)
+
+
 
     def _find_anki_notes_for_key(self, dedup_key: str, anki=None, model_fields: Optional[List[str]] = None):
         """Find notes matching this word/read with tag first, then front/reading fields (avoids sentence matches)."""
@@ -317,14 +367,14 @@ class Popup(QWidget):
             return [], None
 
         if not anki:
-            from src.utils.anki import AnkiConnect
-            anki = AnkiConnect(config.anki_url)
+            from src.dictionary.anki_client import AnkiClient
+            anki = AnkiClient(config.anki_url)
 
-        dedup_tag = self._dedup_tag_for_key(dedup_key)
+        if not anki:
+            from src.dictionary.anki_client import AnkiClient
+            anki = AnkiClient(config.anki_url)
+
         queries = []
-
-        if dedup_tag:
-            queries.append(f'deck:"{config.anki_deck_name}" tag:{dedup_tag}')
 
         try:
             if model_fields is None:
@@ -334,12 +384,23 @@ class Popup(QWidget):
             model_fields = []
 
         safe_term = dedup_key.replace('"', '\\"')
-        word_fields = [
-            f for f in model_fields
-            if f.lower() in ["front", "word", "expression", "vocab", "kanji", "kana", "reading", "furigana"]
-        ]
-        for field_name in word_fields:
-            queries.append(f'deck:"{config.anki_deck_name}" {field_name}:"{safe_term}"')
+        
+        # Dynamic Field Lookup
+        # We look for fields mapped to "Expression" or "Reading"
+        target_fields = []
+        for field, source in config.anki_field_map.items():
+            if source in ["Expression", "Reading", "Word"]: # "Word" just in case
+                target_fields.append(field)
+                
+        # Fallback if no map: try common names
+        if not target_fields and model_fields:
+             target_fields = [
+                f for f in model_fields
+                if f.lower() in ["front", "word", "expression", "vocab", "kanji", "kana", "reading", "furigana"]
+            ]
+            
+        for field_name in target_fields:
+            queries.append(f'deck:"{config.anki_deck_name}" "{field_name}:{safe_term}"')
 
         existing_notes = []
         for query in queries:
@@ -351,12 +412,12 @@ class Popup(QWidget):
             except Exception as e:
                 logger.debug(f"Anki query failed for '{query}': {e}")
 
-        return existing_notes, dedup_tag
+        return existing_notes, None
 
     def _check_anki_presence(self, dedup_key: str):
         try:
-            from src.utils.anki import AnkiConnect
-            anki = AnkiConnect(config.anki_url)
+            from src.dictionary.anki_client import AnkiClient
+            anki = AnkiClient(config.anki_url)
             existing_notes, _ = self._find_anki_notes_for_key(dedup_key, anki=anki)
             is_present = bool(existing_notes)
 
@@ -409,15 +470,15 @@ class Popup(QWidget):
         url = f"https://www.deepl.com/translator#ja/en/{encoded_text}"
         webbrowser.open(url)
 
-    def _add_to_anki_thread(self, manual_crop_rect=None, context=None, entries=None, dedup_tag=None):
-        from src.utils.anki import AnkiConnect
+    def _add_to_anki_thread(self, manual_crop_rect=None, context=None, entries=None):
+        from src.dictionary.anki_client import AnkiClient
         import base64
         from io import BytesIO
         
-        anki = AnkiConnect(config.anki_url)
+        anki = AnkiClient(config.anki_url)
         deck_name = config.anki_deck_name
         model_name = config.anki_model_name
-        if not anki.is_connected():
+        if not anki.ping():
             logger.error("Anki is not connected")
             return
         logger.info("Anki add thread started")
@@ -452,7 +513,7 @@ class Popup(QWidget):
         screenshot_filename = f"meikipop_{int(time.time())}.png"
         screenshot_field = ""
         
-        if screenshot:
+        if config.anki_enable_screenshot and screenshot:
             from PIL import Image
             # Convert mss screenshot to PIL Image
             img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
@@ -531,342 +592,501 @@ class Popup(QWidget):
             anki.store_media_file(screenshot_filename, img_str)
             screenshot_field = f'<img src="{screenshot_filename}">'
 
-        # Check if we need to create the Meikipop model
-        if model_name == "Meikipop Card":
-            available_models = anki.get_model_names()
-            if available_models and model_name not in available_models:
-                logger.info(f"Creating new Anki model: {model_name}")
+        # Prepare Data Sources
+        # --------------------
+        # Build furigana-plain format - only add furigana for kanji characters
+        # Yomitan style: 姉[ねえ]さん (reading only for kanji portions)
+        def build_furigana_plain(kanji_word, kana_reading):
+            if not kanji_word or not kana_reading:
+                return kanji_word or kana_reading or ""
+            if kanji_word == kana_reading:
+                return kanji_word
+            
+            import re
+            # Pattern to match kanji characters
+            kanji_pattern = re.compile(r'[\u4e00-\u9faf\u3400-\u4dbf]+')
+            # Pattern to match hiragana/katakana
+            kana_pattern = re.compile(r'[\u3040-\u309f\u30a0-\u30ff]+')
+            
+            if not kanji_pattern.search(kanji_word):
+                return kanji_word  # No kanji, no furigana needed
+            
+            # Try to build proper furigana by matching shared kana
+            # Start by finding trailing kana that match in both word and reading
+            result = ""
+            word_idx = 0
+            reading_idx = 0
+            
+            while word_idx < len(kanji_word):
+                char = kanji_word[word_idx]
                 
-                # Define model structure
-                in_order_fields = [
-                    "Kana",
-                    "Sentence",
-                    "Picture",
-                    "Meaning",
-                    "Meaning Japanese",
-                    "Pitch",
-                    "Reading",
-                    "WordAudio",
-                ]
-                
-                css = """
-/* Base card styling */
-.card {
-  font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", "MS PGothic", arial, sans-serif;
-  color: #ffffff;
-  text-align: center;
-  padding: 0;
-  margin: 0;
-  height: 100vh;
-  width: 100vw;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  overflow: hidden;
-  position: fixed;
-  top: 0;
-  left: 0;
-}
-
-* {
-  background: #1a1a1a;
-}
-
-html {
-  background: #1a1a1a;
-  min-height: 100vh;
-}
-
-body {
-  background: #1a1a1a;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-/* Front card specific */
-.card-front {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  height: 100vh;
-  padding: 20px;
-}
-
-/* Back card specific */
-.card-back {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  height: 100vh;
-  padding: 20px;
-}
-
-/* Japanese text (main word/phrase) */
-.japanese-text {
-  font-size: 52px;
-  font-weight: 300;
-  letter-spacing: 4px;
-  margin-bottom: 12px;
-  line-height: 1.3;
-  color: #ffffff;
-}
-
-/* Context/sentence text below main word */
-.context-text {
-  font-size: 17px;
-  color: #a0a0a0;
-  margin-bottom: 8px;
-  max-width: 700px;
-}
-
-/* Sentence on back */
-.sentence-text {
-  font-size: 19px;
-  color: #b8b8b8;
-  margin: 8px 0 15px 0;
-  line-height: 1.4;
-}
-
-/* Image container */
-.image-container {
-  max-width: 90%;
-  max-height: 35vh;
-  margin: 15px auto;
-  border-radius: 6px;
-  overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-.image-container img,
-img {
-  width: 100%;
-  height: auto;
-  max-height: 35vh;
-  display: block;
-  object-fit: contain;
-}
-
-/* Divider line */
-.divider {
-  width: 60%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, #444, transparent);
-  margin: 12px auto;
-}
-
-/* Meaning text */
-.meaning-text {
-  font-size: 18px;
-  color: #d0d0d0;
-  margin: 10px 0;
-  line-height: 1.5;
-}
-
-.meaning.japanese {
-  font-size: 20px;
-  color: #b0b0b0;
-  margin: 8px 0;
-  font-weight: 300;
-}
-
-/* Pitch accent */
-.accent-graph {
-  font-size: 90%;
-  transform: scaleX(1);
-  margin: 8px 0;
-  opacity: 0.85;
-}
-
-.reading {
-  font-size: 18px;
-  color: #b0b0b0;
-  margin: 6px 0;
-}
-
-/* Furigana styling - hidden by default, shown on hover */
-ruby rt {
-  font-size: 0.5em;
-  color: #999;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-ruby:hover rt {
-  opacity: 1;
-}
-
-/* Alternative: hide furigana on mobile tap/touch */
-@media (hover: none) {
-  ruby rt {
-    opacity: 0;
-  }
-  
-  ruby:active rt {
-    opacity: 1;
-  }
-}
-"""
-                
-                front_template = """
-<div class="card-front">
-  <div class="japanese-text">{{furigana:Kana}}</div>
-  <!--{{#Sentence}}
-  <div class="context-text">{{Sentence}}</div>
-  {{/Sentence}}-->
-</div>
-"""
-                
-                back_template = """
-<div class="card-back">
-  <div class="japanese-text">{{furigana:Kana}}</div>
-  {{#Sentence}}
-  <div class="sentence-text">{{Sentence}}</div>
-  {{/Sentence}}
-  
-    {{#Picture}}
-    <div class="image-container">
-        {{Picture}}
-    </div>
-    {{/Picture}}
-
-    {{#WordAudio}}
-    <div class="meaning-text">[sound:{{WordAudio}}]</div>
-    {{/WordAudio}}
-  
-  <div class="divider"></div>
-  
-  <div class="meaning-text">{{Meaning}}</div>
-  
-  {{#Meaning Japanese}}
-  <div class="meaning japanese">{{Meaning Japanese}}</div>
-  {{/Meaning Japanese}}
-  
-  {{#Pitch}}
-  <div class="accent-graph">{{Pitch}}</div>
-  <div class="reading">{{Reading}}</div>
-  {{/Pitch}}
-</div>
-"""
-                
-                card_templates = [{
-                    "Name": "Card 1",
-                    "Front": front_template,
-                    "Back": back_template
-                }]
-                
-                result = anki.create_model(model_name, in_order_fields, css, card_templates)
-                if result and result.get('error'):
-                    logger.error(f"Failed to create model: {result.get('error')}")
-                    return
-                logger.info(f"Created model: {result}")
-
-        # Get model fields
-        model_fields = anki.get_model_field_names(model_name)
-        if not model_fields:
-            logger.error(f"Could not get fields for model: {model_name}")
-            return
-
-        logger.info(f"Model '{model_name}' fields: {model_fields}")
-
-        fields = {}
+                # Check if current char is kanji
+                if kanji_pattern.match(char):
+                    # Find the extent of consecutive kanji
+                    kanji_start = word_idx
+                    while word_idx < len(kanji_word) and kanji_pattern.match(kanji_word[word_idx]):
+                        word_idx += 1
+                    kanji_portion = kanji_word[kanji_start:word_idx]
+                    
+                    # Find the kana that matches this kanji section
+                    # Look ahead in the word to see if there's trailing kana to match
+                    if word_idx < len(kanji_word):
+                        # There's more after the kanji - find where reading matches
+                        remaining_word = kanji_word[word_idx:]
+                        # Find the first kana char from remaining_word in reading
+                        if remaining_word and remaining_word[0] in kana_reading[reading_idx:]:
+                            match_pos = kana_reading.index(remaining_word[0], reading_idx)
+                            kanji_reading = kana_reading[reading_idx:match_pos]
+                            reading_idx = match_pos
+                        else:
+                            # Take remaining reading up to next match or end
+                            kanji_reading = kana_reading[reading_idx:]
+                            reading_idx = len(kana_reading)
+                    else:
+                        # Kanji at end - take remaining reading
+                        kanji_reading = kana_reading[reading_idx:]
+                        reading_idx = len(kana_reading)
+                    
+                    if kanji_reading:
+                        result += f"{kanji_portion}[{kanji_reading}]"
+                    else:
+                        result += kanji_portion
+                else:
+                    # Kana character - add directly and advance reading
+                    result += char
+                    word_idx += 1
+                    if reading_idx < len(kana_reading) and kana_reading[reading_idx] == char:
+                        reading_idx += 1
+            
+            return result
         
-        # 1. Identify target fields based on available model fields
-        target_word = next((f for f in model_fields if f.lower() in ["front", "word", "expression", "vocab", "kanji"]), None)
-        target_reading = next((f for f in model_fields if f.lower() in ["reading", "kana", "furigana"]), None)
-        target_meaning = next((f for f in model_fields if f.lower() in ["meaning", "glossary", "definition", "english"]), None)
-        target_sentence = next((f for f in model_fields if f.lower() in ["sentence", "context", "example"]), None)
-        target_picture = next((f for f in model_fields if f.lower() in ["picture", "image", "screenshot"]), None)
-        target_audio = next((f for f in model_fields if f.lower() in ["audio", "wordaudio", "sound"]), None)
-        target_back = next((f for f in model_fields if f.lower() == "back"), None)
-
-        # Decide where to drop audio. Prefer dedicated audio field, otherwise fall back to an existing field so Anki can inject the sound tag.
-        fallback_audio_field = target_audio or target_back or target_word or target_reading or (model_fields[0] if model_fields else None)
-        audio_payload = None
-        if fallback_audio_field and (word or reading):
-            import urllib.parse
-
-            safe_word = urllib.parse.quote(word or reading)
-            safe_reading = urllib.parse.quote(reading or word)
-            audio_filename = f"meikipop-audio-{datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S')}.mp3"
-            audio_payload = [{
-                "url": f"https://assets.languagepod101.com/dictionary/japanese/audiomp3.php?kanji={safe_word}&kana={safe_reading}",
-                "filename": audio_filename,
-                "skipHash": "7e2c2f954ef6051373ba916f000168dc",
-                "fields": [fallback_audio_field],
-            }]
-            if not target_audio:
-                logger.info(f"No dedicated audio field on model; injecting audio into '{fallback_audio_field}'.")
-        elif target_audio:
-            logger.debug("Audio field present but no word/reading to fetch audio for.")
-        else:
-            logger.debug("No audio field found on model and no fallback available; skipping audio attach.")
-
-        # 2. Populate fields
-        if target_word:
-            fields[target_word] = word or reading or sentence
+        furigana_plain = build_furigana_plain(word, reading)
         
-        if target_reading:
-            # Special handling for "Kana" field in Meikipop Card which expects Word[Reading] for furigana
-            if model_name == "Meikipop Card":
-                 if word and reading:
-                     fields[target_reading] = f"{word}[{reading}]"
-                 elif word:
-                     fields[target_reading] = word
-                 elif reading:
-                     fields[target_reading] = reading
-                 else:
-                     fields[target_reading] = sentence or safe_word or "(empty)"
+        # Clean sentence - strip non-grammatical punctuation only at START and END
+        sentence_clean = sentence
+        edge_punctuation = "「」『』【】〔〕《》〈〉"
+        # Strip from start
+        while sentence_clean and sentence_clean[0] in edge_punctuation:
+            sentence_clean = sentence_clean[1:]
+        # Strip from end
+        while sentence_clean and sentence_clean[-1] in edge_punctuation:
+            sentence_clean = sentence_clean[:-1]
+        sentence_clean = sentence_clean.strip()
+        
+        # Heuristic: Google Lens forces half-width alphanumeric text (e.g. "SNS" instead of "ＳＮＳ").
+        # Japanese text usually uses full-width for visual consistency.
+        # We try to "restore" this by converting ASCII alphanumerics to Full-Width.
+        def ascii_to_fullwidth(text):
+            result = ""
+            for char in text:
+                code = ord(char)
+                if 0x21 <= code <= 0x7E:
+                     # ASCII -> Fullwidth (Offset 0xFEE0)
+                     result += chr(code + 0xFEE0)
+                elif code == 0x20:
+                     # Space -> Ideographic Space
+                     result += chr(0x3000)
+                else:
+                     result += char
+            return result
+            
+        # Only apply if the text contains Japanese (safety check)
+        # Scan for Japanese chars
+        if any(ord(c) > 0x2E80 for c in sentence_clean):
+             # Don't convert mostly-english sentences? 
+             # For now, just convert, assuming user scans Japanese content.
+             # We only convert [A-Za-z0-9] effectively.
+             sentence_clean = ascii_to_fullwidth(sentence_clean)
+             # Also update raw_lookup_term if it was purely from the sentence? 
+             # No, keep raw_lookup_term as is for matching, OR convert it too?
+             # If we convert sentence_clean to FullWidth, we MUST convert raw_lookup_term to FullWidth 
+             # for .find() to work!
+             
+        # UPDATE: If we changed sentence_clean, we should try to match raw_lookup_term against it.
+        # But raw_lookup_term comes from OCR (Half-Width).
+        # We should NOT modify raw_lookup_term because it drives the dictionary lookup (which handles normalization).
+        # But for Cloze Splitting, we need to find it.
+        # So we will rely on our "Smart Restoration / Restoration" logic later which handles normalization.
+        
+        
+        # Glossary: HTML-formatted definitions with data-dictionary attributes (like Yomitan)
+        # Yomitan format: each sense is a <li data-dictionary="..."><i>(pos)</i> <ul><li>gloss1</li><li>gloss2</li></ul></li>
+        glossary_html_parts = []
+        glossary_brief = ""
+        for sense in entry.senses:
+            gs = sense.get('glosses', [])
+            # Filter out pitch data from glossary
+            clean_glosses = [g for g in gs if not g.startswith("PITCH:")]
+            if not clean_glosses:
+                continue
+            pos_list = sense.get('pos', [])
+            source = sense.get('source', '')
+            
+            # Build POS string - Yomitan shows (pos, source)
+            pos_str = ""
+            if pos_list or source:
+                parts = [p for p in pos_list if p]
+                
+                # Sort parts: move 'hon' and other specific tags to the end
+                end_tags = {'hon', 'uk', 'hum', 'pol'}
+                parts.sort(key=lambda x: 1 if x in end_tags else 0)
+                
+                if source:
+                    parts.append(source)
+                pos_str = f"<i>({', '.join(parts)})</i> "
+            
+            # Build glosses - only use ul/li for multiple definitions
+            if len(clean_glosses) > 1:
+                li_items = "".join(f"<li>{g}</li>" for g in clean_glosses)
+                glossary_html_parts.append(f'<li data-dictionary="{source}">{pos_str}<ul>{li_items}</ul></li>')
             else:
-                 fields[target_reading] = reading or word or sentence
+                # Single gloss - no ul wrapper
+                glossary_html_parts.append(f'<li data-dictionary="{source}">{pos_str}{clean_glosses[0]}</li>')
             
-        if target_meaning:
-            fields[target_meaning] = meaning_str
-            
-        if target_sentence:
-            fields[target_sentence] = sentence
-            
-        if target_picture:
-            fields[target_picture] = screenshot_field
+            # First sense for brief
+            if not glossary_brief:
+                glossary_brief = "; ".join(clean_glosses)
+        
+        glossary_full = ""
+        if glossary_html_parts:
+            glossary_full = f'<div style="text-align: left;" class="yomitan-glossary"><ol>{"".join(glossary_html_parts)}</ol></div>'
+        
+        # Pitch Accent
+        pitch_positions = []
+        pitch_graphs_html = []
+        for sense in entry.senses:
+             for g in sense.get('glosses', []):
+                 if g.startswith("PITCH:"):
+                     try:
+                         parts = g.split(":")
+                         pos = parts[1].strip()
+                         target_reading = parts[2] if len(parts) > 2 else reading
+                         pitch_positions.append(pos)
+                         # Generate graph HTML - need numeric value for renderer
+                         from src.utils.pitch_renderer import render_pitch_html
+                         pos_num = int(pos.replace("[", "").replace("]", ""))
+                         graph_html = render_pitch_html(target_reading, pos_num, color_line=config.color_foreground)
+                         pitch_graphs_html.append(graph_html)
+                     except:
+                         pass
+        
+        # Build Cloze fields
+        # Find the word in the sentence to create cloze-style splits
+        cloze_prefix = ""
+        # Prefer the raw lookup string (what was actually on screen) over dictionary form
+        raw_lookup_term = context.get("lookup_string", "")
+        
+        # If we have match_len from the entry, trust it to determine the "Word" length in the raw string.
+        # This prevents including suffixes that HitScanner might have greedily grabbed.
+        logger.info(f"CLOZE DEBUG: Raw='{raw_lookup_term}', EntryMatchLen={getattr(entry, 'match_len', 'N/A')}")
+        
+        if getattr(entry, 'match_len', 0) and len(raw_lookup_term) >= entry.match_len:
+             lookup_term = raw_lookup_term[:entry.match_len]
+        else:
+             lookup_term = raw_lookup_term if raw_lookup_term else (word or reading or "")
+        
+        # Smart Character Restoration:
+        # If the OCR gave us "SNS" (half-width) but the dictionary has "ＳＮＳ" (full-width),
+        # we want to use the dictionary form to closer match the "original look" of the image.
+        # We use NFKC normalization to check if they are "textually equivalent" (ignoring width).
+        # We do NOT want to replace "たべる" with "食べる" (Kana vs Kanji), which normalize differently.
+        import unicodedata
+        try:
+            dict_word = entry.written_form or ""
+            # Only attempt if lengths correspond roughly (prevent aggressive replacement on short substring matches?)
+            # Actually normalization is robust.
+            if dict_word and lookup_term:
+                norm_lookup = unicodedata.normalize('NFKC', lookup_term)
+                norm_dict = unicodedata.normalize('NFKC', dict_word)
+                if norm_lookup == norm_dict:
+                    logger.info(f"Smart Restoration: Swapping OCR '{lookup_term}' with Dict '{dict_word}'")
+                    lookup_term = dict_word
+        except Exception as e:
+            logger.error(f"Error in Smart Restoration: {e}")
 
-        # 3. Handle "Back" field (catch-all for Basic cards)
-        if target_back:
-            # If we have specific fields for meaning/sentence/picture, we might not want to duplicate them in Back,
-            # UNLESS it's a Basic card where Back is the only place for them.
-            # If we found target_meaning, target_sentence, OR target_picture, we assume it's a specialized card.
-            # If we ONLY found target_word and target_back (like Basic Card), we dump everything in Back.
+        logger.info(f"CLOZE DEBUG: Final LookupTerm='{lookup_term}'")
+             
+        cloze_body = lookup_term
+        cloze_suffix = ""
+
+        if lookup_term and sentence_clean:
+            # We need to find the "OCR" version in the sentence to split,
+            # but we want to put the "Restored" version in the cloze body.
+            # Relaod raw_lookup_term/sliced for finding index
             
-            is_basic_style = not (target_meaning or target_sentence or target_picture)
+            # Recalculate the OCR-based term for searching in 'sentence_clean' (which is from OCR)
+            ocr_term = raw_lookup_term[:entry.match_len] if getattr(entry, 'match_len', 0) else raw_lookup_term
             
-            if is_basic_style:
-                content = []
-                if reading: content.append(reading)
-                if meaning_str: content.append(meaning_str)
-                if sentence: content.append(f"<br>{sentence}")
-                if screenshot_field: content.append(f"<br>{screenshot_field}")
-                fields[target_back] = "<br>".join(content)
+            # Since we converted sentence_clean to FullWidth, we must also convert ocr_term to FullWidth to find it!
+            fullwidth_ocr_term = ascii_to_fullwidth(ocr_term) if ocr_term else ""
+            
+            idx = sentence_clean.find(ocr_term) if ocr_term else -1
+            if idx == -1 and fullwidth_ocr_term:
+                idx = sentence_clean.find(fullwidth_ocr_term)
+                if idx != -1:
+                    # We found usage of the fullwidth version, so we should consider that the "ocr_term" for length calcs
+                    ocr_term = fullwidth_ocr_term
+
+            logger.info(f"SENTENCE DEBUG: OcrTerm='{ocr_term}', SentenceClean='{sentence_clean}', Idx={idx}")
+            
+            if idx != -1:
+                cloze_prefix = sentence_clean[:idx]
+                # If we have a 'smart restored' lookup_term (from dict), use it.
+                # Otherwise use the text we found in the sentence (which is now FullWidth)
+                cloze_body = lookup_term 
+                
+                # Wait, if 'lookup_term' (Dictionary) is "SNS" (half) but 'sentence' is "ＳＮＳ" (full),
+                # we technically prefer the Sentence version (Full) over the Dictionary version (Half)??
+                # The user wants "original look".
+                # My previous block: "Smart Restoration: Swapping OCR '{lookup_term}' with Dict '{dict_word}'"
+                # If Dict is 'ＳＮＳ', lookup_term is 'ＳＮＳ'. Great.
+                # If Dict is 'SNS' (e.g. Jisho sometimes?), lookup_term is 'SNS'.
+                # But Sentence is 'ＳＮＳ' (forced fullwidth).
+                # We should probably favor the Sentence's version if it's fullwidth?
+                # Actually, forcing sentence to FullWidth is the strong heuristic we applied.
+                # So we should trust the sentence's characters for the body too, UNLESS Dict has specific Kanji etc.
+                
+                # Let's keep using 'lookup_term' as the 'body' because it might have Kanji corrections (from Smart Restore).
+                # The 'Smart Restore' logic is still valid: it swaps OCR -> Dict if NFKC matches.
+                
+                cloze_suffix = sentence_clean[idx + len(ocr_term):] # Resume after the OCR version in the sentence
+            else:
+                # Fallback if find fails (shouldn't happen if logic holds)
+                 pass
+        
+        # Calculate Frequency Ranks
+        # Parse frequency_tags like "JPDBv2㋕: 8143" - extract ONLY the number AFTER the colon
+        import re
+        freq_values = []
+        for ft in entry.frequency_tags:
+            # Only extract number after the colon to avoid version numbers
+            if ":" in ft:
+                after_colon = ft.split(":")[-1]
+                # Extract only the first number after the colon
+                numbers = re.findall(r'\d+', after_colon)
+                if numbers:
+                    try:
+                        freq_values.append(int(numbers[0]))
+                    except ValueError:
+                        pass
+        
+        freq_harmonic_rank = ""
+        freq_average_rank = ""
+        if freq_values:
+            # User Request: Use minimum value (best rank) for "Harmonic Rank" field
+            # (Keeping the field name "Frequency Harmonic Rank" for compatibility)
+            freq_harmonic_rank = str(min(freq_values))
+            
+            # Average
+            freq_average_rank = str(int(sum(freq_values) / len(freq_values)))
+        
+        # Popup Selection Text is just the highlighted/looked-up word
+        popup_selection_text = word or reading or ""
+        
+        data_sources = {
+            "Expression": word,
+            "Reading": reading,
+            "Furigana Plain": furigana_plain,
+            "Glossary": glossary_full,
+            "Glossary Brief": glossary_brief,
+            "Meaning": meaning_str,
+            "Sentence": (cloze_prefix + cloze_body + cloze_suffix) if (cloze_body and idx != -1) else sentence_clean,
+            "Sentence Translation": "", # Todo: DeepL Integration?
+            "Cloze Prefix": cloze_prefix,
+            "Cloze Body": cloze_body,
+            "Cloze Suffix": cloze_suffix,
+            "Deconjugation": " < ".join(entry.deconjugation_process) if entry.deconjugation_process else "",
+            "Pitch Accent Positions": ", ".join(pitch_positions),
+            "Pitch Accent Graphs": "".join(pitch_graphs_html),
+            "Frequencies": (lambda tags: 
+                '<ul style="text-align: left;">' + 
+                "".join(f"<li>{ft}</li>" for ft in sorted(list(tags), key=lambda x: int(re.findall(r'\d+', x.split(":")[-1])[0]) if re.findall(r'\d+', x.split(":")[-1]) else float('inf'))) + 
+                "</ul>"
+            )(entry.frequency_tags) if entry.frequency_tags else "",
+            "Frequency Harmonic Rank": freq_harmonic_rank,
+            "Frequency Average Rank": freq_average_rank,
+            "Part of Speech": ", ".join(entry.tags),
+            "Tags": self._build_anki_tags(context.get("document_title", "")),
+            "Mining Date": datetime.datetime.now().strftime("%Y-%m-%d"),
+            "Audio": "",
+            "Picture": "",
+            "Popup Selection Text": popup_selection_text,
+            "Document Title": context.get("document_title", "")
+        }
+
+
+        # Build Fields
+        # ------------
+        # Audio/Picture Logic
+        # -------------------
+        # Pre-calculate these so they can be treated as standard fields in templates
+        
+        audio_filename = ""
+        audio_url = ""
+        audio_payload = None
+        
+        if word or reading:
+             import urllib.parse
+             safe_word = urllib.parse.quote(word or reading)
+             safe_reading = urllib.parse.quote(reading or word)
+             
+             audio_filename = f"meikipop-audio-{datetime.datetime.now().strftime('%Y-%m-%d-%H-%M-%S')}.mp3"
+             audio_url = f"https://assets.languagepod101.com/dictionary/japanese/audiomp3.php?kanji={safe_word}&kana={safe_reading}"
+             
+             # The tag Anki accepts for playing the audio
+             data_sources["Audio"] = f"[sound:{audio_filename}]"
+        
+        # Screenshot Logic for Picture field
+        if screenshot_field:
+             data_sources["Picture"] = screenshot_field
+
+        # Helper map for template substitution (handles slugs like {cloze-prefix})
+        slug_map = {}
+        for k, v in data_sources.items():
+             # Original key: "Cloze Prefix"
+             slug_map[k] = str(v)
+             # Slug key: "cloze-prefix"
+             slug_map[k.lower().replace(" ", "-")] = str(v)
+
+        # Fields Population Loop
+        fields = {}
+        has_audio_field = False
+        
+        for field, source in config.anki_field_map.items():
+            if not source: continue
+            
+            # Check for template pattern (contains { and })
+            if "{" in source and "}" in source:
+                  import re
+                  def replace_match(m):
+                       key = m.group(1)
+                       # Try slug (cloze-prefix), then exact key
+                       s = key.lower().replace(" ", "-")
+                       return slug_map.get(s, slug_map.get(key, m.group(0)))
+                  
+                  try:
+                      fields[field] = re.sub(r'\{([^}]+)\}', replace_match, str(source))
+                  except Exception as e:
+                      logger.error(f"Template error in field '{field}': {e}")
+                      fields[field] = str(source)
+                  
+                  # Detect if audio was used in this field
+                  if "{audio}" in source.lower() or "{Audio}" in source:
+                       has_audio_field = True
+                       
+            elif source in data_sources:
+                  fields[field] = data_sources[source]
+                  if source == "Audio":
+                       has_audio_field = True
+
+        # Construct Audio Payload if used
+        if has_audio_field and audio_url:
+             # We don't map to a specific *single* field anymore, AnkiConnect's storeMediaFile
+             # just needs to upload the file. We can define fields separately.
+             # Actually, storeMediaFile adds to the media collection.
+             # The field content [sound:filename] references it.
+             # The 'audio' argument in addNote is for *auto-adding* to a field, 
+             # but since we manually put [sound:...] in the field, we just need to upload the file.
+             
+             # Wait, AnkiConnect addNote 'audio' field takes a list of objects 
+             # that define "url", "filename", and "fields" (list of fields to Add to).
+             # If we manually added [sound:filename] to the field, we still need to UPLOAD the file.
+             # storeMediaFile is the correct action for that, but addNote has a convenient 'audio' param.
+             
+             # If we use the 'audio' param of addNote, it downloads and appends [sound:...] to the specified fields.
+             # If we already have [sound:...] in the template, we just need to UPLOAD the file using storeMediaFile action.
+             # OR we can let AnkiConnect handle it if we map it correctly.
+             
+             # Simplest approach for consistency:
+             # Use the 'audio' object in addNote, but we need to know WHICH fields use it.
+             # Finding which fields contain the filename is unexpected work.
+             
+             # Better: Use AnkiConnect's `storeMediaFile` to upload, then the [sound:...] tag works.
+             # But our AnkiClient wrapper might not expose storeMediaFile easily?
+             # Let's check AnkiClient.
+             
+             # Fallback to old behavior: if we can identify the field...
+             # Actually, let's use the 'audio' param in addNote to download and assign to a dummy field? No.
+             
+             # Let's rely on the fact that we can pass 'audio' to addNote and list the fields.
+             # We need to find which fields acquired the [sound:...] tag.
+             target_fields = []
+             search_tag = f"[sound:{audio_filename}]"
+             for f_name, f_val in fields.items():
+                 if search_tag in f_val:
+                     target_fields.append(f_name)
+                     # Start cleaning the tag from value? No, leave it.
+                     # If we leave it, and ALSO pass 'audio' param, AnkiConnect might add it AGAIN.
+                     # "The audio member ... will download ... and append [sound:...] to the field."
+                     
+                     # SOLUTION: If we use 'audio' param, we should NOT put [sound:...] in the field manually.
+                     # We should put a placeholder?
+                     #
+                     # OR: We clean the [sound:...] tag out of the field value and let 'audio' param add it.
+                     fields[f_name] = f_val.replace(search_tag, "")
+             
+             if target_fields:
+                 audio_payload = [{
+                    "url": audio_url,
+                    "filename": audio_filename,
+                    "skipHash": "7e2c2f954ef6051373ba916f000168dc",
+                    "fields": target_fields
+                 }]
 
         if not fields:
-            # Fallback: avoid empty note error by stuffing primary field
-            fallback_field = model_fields[0]
-            fields[fallback_field] = word or reading or meaning_str or sentence or "(empty)"
-            logger.warning(f"No target fields matched; falling back to {fallback_field}")
+             logger.warning("No fields mapped for Anki card creation. Aborting.")
+             self._show_status_message("Error: No fields mapped in settings", 3000)
+             return
 
-        preview = {k: (v[:80] + "…" if isinstance(v, str) and len(v) > 80 else v) for k, v in fields.items()}
-        logger.info(f"Adding Anki note to deck='{deck_name}', model='{model_name}', fields={preview}")
-
-        tags = ["meikipop"]
-        if dedup_tag:
-            tags.append(dedup_tag)
-
-        result = anki.add_note(deck_name, model_name, fields, audio=audio_payload, tags=tags)
-        if result:
-            logger.info(f"Added note: {result}")
+        # Create Note Object
+        note = {
+            "deckName": deck_name,
+            "modelName": model_name,
+            "fields": fields,
+            "tags": data_sources["Tags"].split(" "),
+        }
+        
+        # User Request: If "Detect Duplicates" is OFF, allow adding duplicates explicitly.
+        # AnkiConnect allows this via the 'options' field.
+        if not config.anki_show_hover_status: # Assuming this config option means "Detect Duplicates" is OFF
+            note["options"] = {
+                "allowDuplicate": True,
+                "duplicateScope": "deck" # or "collection", usually default is deck? check docs. 
+                # Actually default for duplicateScope is "collection" in newer versions, 
+                # but "deck" is often assumed if deckName is provided.
+                # Safest is just allowDuplicate: True.
+            }
+            logger.info("Adding note with allowDuplicate=True")
         else:
-            logger.error(f"Failed to add note. Fields were: {preview}")
-            QTimer.singleShot(0, lambda: self._show_status_message("Anki says duplicate or add failed"))
+            note["options"] = {
+                "allowDuplicate": False,
+                "duplicateScope": "deck",
+                "duplicateScopeOptions": {
+                    "deckName": deck_name,
+                    "checkChildren": False,
+                    "checkAllModels": False
+                }
+            }
+
+        
+        if audio_payload:
+            note["audio"] = audio_payload
+            
+        try:
+            note_id = anki.add_note(note)
+            if note_id:
+                logger.info(f"Note created: {note_id}")
+                # Must use QTimer.singleShot to call Qt methods from background thread
+                QTimer.singleShot(0, lambda: self._show_status_message(f"Added: {word}", 3000))
+                # re-check presence to update UI blue/green
+                QTimer.singleShot(0, lambda w=word: self._check_anki_presence(w))
+            else:
+                 logger.error("Failed to create note (no ID returned)")
+                 QTimer.singleShot(0, lambda: self._show_status_message("Failed to add note", 3000))
+        except Exception as e:
+            logger.error(f"Failed to add note: {e}")
+            err_msg = str(e)
+            QTimer.singleShot(0, lambda: self._show_status_message(f"Error: {err_msg}", 3000))
 
     def copy_to_clipboard(self):
         logger.info("Copy to clipboard clicked")
@@ -954,6 +1174,17 @@ ruby:hover rt {
         return best_fit if best_fit > 0 else 50
 
     def set_latest_data(self, data, context=None):
+        if context is None:
+            context = {}
+            
+        # Capture title if needed, outside lock to prevent blocking/deadlocks
+        if "document_title" not in context:
+            try:
+                context["document_title"] = get_active_window_title()
+            except Exception as e:
+                logger.error(f"Error getting window title: {e}")
+                context["document_title"] = ""
+
         with self._data_lock:
             self._latest_data = data
             self._latest_context = context
@@ -998,25 +1229,27 @@ ruby:hover rt {
                 self.show_popup()
                 
                 # Check for shortcuts
-                anki_pressed = self.input_loop.is_key_pressed('alt+a')
+                anki_pressed = self.input_loop.is_key_pressed(config.shortcut_add_to_anki)
                 if anki_pressed and not self.anki_shortcut_was_pressed:
                     self.add_to_anki(manual_crop=True)
                 self.anki_shortcut_was_pressed = anki_pressed
 
-                copy_pressed = self.input_loop.is_key_pressed('alt+c')
+                copy_pressed = self.input_loop.is_key_pressed(config.shortcut_copy_text)
                 if copy_pressed and not self.copy_shortcut_was_pressed:
                     self.copy_to_clipboard()
                 self.copy_shortcut_was_pressed = copy_pressed
 
-                jisho_pressed = self.input_loop.is_key_pressed('alt+j')
+                jisho_pressed = self.input_loop.is_key_pressed(config.shortcut_open_jisho)
                 if jisho_pressed and not self.jisho_shortcut_was_pressed:
                     self.open_jisho()
                 self.jisho_shortcut_was_pressed = jisho_pressed
 
-                deepl_pressed = self.input_loop.is_key_pressed('alt+d')
+                deepl_pressed = self.input_loop.is_key_pressed(config.shortcut_open_deepl)
                 if deepl_pressed and not self.deepl_shortcut_was_pressed:
                     self.open_deepl()
                 self.deepl_shortcut_was_pressed = deepl_pressed
+
+
                 
                 # Handle scrolling (manual input hook)
                 scroll_delta = self.input_loop.get_and_reset_scroll_delta()
@@ -1068,7 +1301,9 @@ ruby:hover rt {
         all_html_parts = []
         max_ratio = 0.0
 
-        for i, entry in enumerate(entries[:min(len(entries), MAX_DICT_ENTRIES)]):
+        # Limit entries based on single_entry_mode setting
+        max_entries = 1 if config.single_entry_mode else min(len(entries), MAX_DICT_ENTRIES)
+        for i, entry in enumerate(entries[:max_entries]):
             if i > 0:
                 all_html_parts.append('<hr style="margin-top: 0px; margin-bottom: 0px;">')
 
@@ -1077,7 +1312,7 @@ ruby:hover rt {
             if config.show_tags and entry.tags:
                 header_text_calc += f' [{", ".join(sorted(list(entry.tags)))}]'
             if config.show_frequency and entry.frequency_tags:
-                header_text_calc += f' [{", ".join(sorted(list(entry.frequency_tags)))}]'
+                header_text_calc += f' [{group_frequency_tags(entry.frequency_tags)}]'
             header_ratio = len(header_text_calc) / self.header_chars_per_line
             max_ratio = max(max_ratio, header_ratio)
 
@@ -1103,7 +1338,9 @@ ruby:hover rt {
                                 try:
                                     # Parse "PITCH:{pos}:{reading}"
                                     parts = g.split(":")
-                                    pos = int(parts[1])
+                                    # Handle "PITCH:[0]:reading" (strip brackets) or "PITCH:0:reading"
+                                    pos_str = parts[1].replace('[', '').replace(']', '')
+                                    pos = int(pos_str)
                                     reading = parts[2]
                                     
                                     # Check for duplicates
@@ -1136,12 +1373,12 @@ ruby:hover rt {
                 tags_str = ", ".join(sorted(list(entry.tags)))
                 header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.7;">[{tags_str}]</span>'
             if config.show_frequency and entry.frequency_tags:
-                freq_str = ", ".join(sorted(list(entry.frequency_tags)))
+                freq_str = group_frequency_tags(entry.frequency_tags)
                 header_html += f'&nbsp;&nbsp;&nbsp;<span style="color:{config.color_highlight_word}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">[{freq_str}]</span>'
             
             # --- Add Pitch Info to Header ---
             if config.show_pitch_accent and pitch_html_list:
-                separator = f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions}px;">, </span>'
+                separator = '&nbsp;'
                 pitch_joined = separator.join(pitch_html_list)
                 header_html += f'&nbsp;&nbsp;&nbsp;{pitch_joined}'
 
@@ -1387,10 +1624,10 @@ ruby:hover rt {
         if config.show_keyboard_shortcuts:
             buttons_html = (
                 '<div style="text-align: center;">'
-                '<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - Alt+A]</a> &nbsp; '
-                '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a> &nbsp; '
-                '<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - Alt+J]</a> &nbsp; '
-                '<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - Alt+D]</a>'
+                f'<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - {config.shortcut_add_to_anki}]</a> &nbsp; '
+                f'<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - {config.shortcut_copy_text}]</a> &nbsp; '
+                f'<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - {config.shortcut_open_jisho}]</a> &nbsp; '
+                f'<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - {config.shortcut_open_deepl}]</a>'
                 '</div>'
             )
             self.footer_label.setText(buttons_html)

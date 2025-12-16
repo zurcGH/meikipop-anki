@@ -194,7 +194,45 @@ class HitScanner(threading.Thread):
             lookup_end = curr_lookup_end
             
             lookup_string = full_text[final_char_index:lookup_end]
-            context_text = full_text
+            
+            # --- Context Extension Logic ---
+            # OCR often splits sentences into multiple paragraph blocks. 
+            # We try to merge aligned paragraphs to reconstruct the full line/sentence.
+            
+            merged_context = full_text
+            
+            if is_vertical:
+                # Vertical Text: Look for paragraphs aligned vertically (similar center_X)
+                # and sort them top-to-bottom (center_Y)
+                aligned_paras = []
+                x_tolerance = para.box.width * 0.5
+                
+                for p in paragraphs:
+                    if abs(p.box.center_x - para.box.center_x) < x_tolerance:
+                         aligned_paras.append(p)
+                
+                # Sort by Y position
+                aligned_paras.sort(key=lambda p: p.box.center_y)
+                merged_context = "\n".join([p.full_text for p in aligned_paras])
+                
+            else:
+                # Horizontal Text: Look for paragraphs aligned horizontally (similar center_Y)
+                # and sort them left-to-right (center_X)
+                aligned_paras = []
+                y_tolerance = para.box.height * 0.5
+                
+                for p in paragraphs:
+                    if abs(p.box.center_y - para.box.center_y) < y_tolerance:
+                        aligned_paras.append(p)
+                
+                # Sort by X position
+                aligned_paras.sort(key=lambda p: p.box.center_x)
+                # Join with space? Japanese usually doesn't need space, but if blocks are split...
+                # safe to just join.
+                merged_context = "".join([p.full_text for p in aligned_paras])
+
+            context_text = merged_context
+            
             hit_scan_result = (full_text, final_char_index, character,
                                lookup_string, para.box)  # Pass the box directly
             break

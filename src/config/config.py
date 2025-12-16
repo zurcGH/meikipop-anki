@@ -2,6 +2,7 @@
 import configparser
 import logging
 import sys
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -67,17 +68,27 @@ class Config:
                 'max_width': '500',
                 'max_height': '400',
                 'show_keyboard_shortcuts': 'true',
-                'prevent_background_scroll': 'true'
+                'prevent_background_scroll': 'true',
+                'single_entry_mode': 'false'
             },
             'Anki': {
                 'deck_name': 'Default',
                 'model_name': 'Meikipop Card',
                 'url': 'http://127.0.0.1:8765',
-                'show_hover_status': 'false'
+                'show_hover_status': 'false',
+                'add_meikipop_tag': 'true',
+                'enable_screenshot': 'true',
+                'field_map': '{}'
             },
             'Yomitan': {
                 'enabled': 'false',
                 'api_url': 'http://127.0.0.1:19633'
+            },
+            'Shortcuts': {
+                'add_to_anki': 'Alt+A',
+                'copy_text': 'Alt+C',
+                'open_jisho': 'Alt+J',
+                'open_deepl': 'Alt+D'
             }
         }
         config.read_dict(defaults)
@@ -128,14 +139,27 @@ class Config:
         self.max_height = config.getint('Theme', 'max_height', fallback=400)
         self.show_keyboard_shortcuts = config.getboolean('Theme', 'show_keyboard_shortcuts', fallback=True)
         self.prevent_background_scroll = config.getboolean('Theme', 'prevent_background_scroll', fallback=True)
+        self.single_entry_mode = config.getboolean('Theme', 'single_entry_mode', fallback=False)
 
         self.anki_deck_name = config.get('Anki', 'deck_name', fallback='Default')
         self.anki_model_name = config.get('Anki', 'model_name', fallback='Basic')
         self.anki_url = config.get('Anki', 'url', fallback='http://127.0.0.1:8765')
         self.anki_show_hover_status = config.getboolean('Anki', 'show_hover_status', fallback=False)
+        self.anki_add_meikipop_tag = config.getboolean('Anki', 'add_meikipop_tag', fallback=True)
+        self.anki_enable_screenshot = config.getboolean('Anki', 'enable_screenshot', fallback=True)
+        
+        try:
+            self.anki_field_map = json.loads(config.get('Anki', 'field_map', fallback='{}'))
+        except json.JSONDecodeError:
+            self.anki_field_map = {}
 
         self.yomitan_enabled = config.getboolean('Yomitan', 'enabled', fallback=False)
         self.yomitan_api_url = config.get('Yomitan', 'api_url', fallback='http://127.0.0.1:19633')
+        
+        self.shortcut_add_to_anki = config.get('Shortcuts', 'add_to_anki', fallback='Alt+A')
+        self.shortcut_copy_text = config.get('Shortcuts', 'copy_text', fallback='Alt+C')
+        self.shortcut_open_jisho = config.get('Shortcuts', 'open_jisho', fallback='Alt+J')
+        self.shortcut_open_deepl = config.get('Shortcuts', 'open_deepl', fallback='Alt+D')
 
         self.is_enabled = True
 
@@ -177,17 +201,27 @@ class Config:
             'max_width': str(self.max_width),
             'max_height': str(self.max_height),
             'show_keyboard_shortcuts': str(self.show_keyboard_shortcuts).lower(),
-            'prevent_background_scroll': str(self.prevent_background_scroll).lower()
+            'prevent_background_scroll': str(self.prevent_background_scroll).lower(),
+            'single_entry_mode': str(self.single_entry_mode).lower()
         }
         config['Anki'] = {
             'deck_name': self.anki_deck_name,
             'model_name': self.anki_model_name,
             'url': self.anki_url,
-            'show_hover_status': str(self.anki_show_hover_status).lower()
+            'show_hover_status': str(self.anki_show_hover_status).lower(),
+            'add_meikipop_tag': str(self.anki_add_meikipop_tag).lower(),
+            'enable_screenshot': str(self.anki_enable_screenshot).lower(),
+            'field_map': json.dumps(self.anki_field_map)
         }
         config['Yomitan'] = {
             'enabled': str(self.yomitan_enabled).lower(),
             'api_url': self.yomitan_api_url
+        }
+        config['Shortcuts'] = {
+            'add_to_anki': self.shortcut_add_to_anki,
+            'copy_text': self.shortcut_copy_text,
+            'open_jisho': self.shortcut_open_jisho,
+            'open_deepl': self.shortcut_open_deepl
         }
         with open('config.ini', 'w', encoding='utf-8') as configfile:
             config.write(configfile)

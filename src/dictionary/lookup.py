@@ -307,7 +307,8 @@ class Lookup(threading.Thread):
         for val in final_results_as_dicts:
             if val['id'] not in seen_ids_in_results:
                 seen_ids_in_results.add(val['id'])
-                del val['match_len']
+                # del val['match_len']  <-- STOP DELETING THIS
+                # Val contains 'match_len', which matches the field name in DictionaryEntry
                 deduplicated_results.append(DictionaryEntry(**val))
         
         return deduplicated_results
@@ -381,15 +382,35 @@ class Lookup(threading.Thread):
                      if key not in seen_keys:
                          # Assign a unique ID for this session to ensure UI components don't conflict
                          entry.id = len(found_entries) 
+                         # IMPORTANT: Set match_len so popup knows how much of the string is the "Word"
+                         if not getattr(entry, 'match_len', 0):
+                             entry.match_len = len(prefix)
                          seen_keys.add(key)
                          found_entries.append(entry)
                      else:
                         # Find existing entry and merge
                          existing = next((e for e in found_entries if (e.written_form, e.reading) == key), None)
                          if existing:
-                             existing.senses.extend(entry.senses)
+                             # Merge tags
                              existing.tags.update(entry.tags)
                              existing.frequency_tags.update(entry.frequency_tags)
+                             
+                             # Merge Senses carefully
+                             for new_sense in entry.senses:
+                                 new_glosses = new_sense.get('glosses')
+                                 is_sense_present = False
+                                 for existing_sense in existing.senses:
+                                     if existing_sense.get('glosses') == new_glosses:
+                                         # Merge POS
+                                         existing_pos = existing_sense.get('pos', [])
+                                         new_pos = new_sense.get('pos', [])
+                                         merged_pos = sorted(list(set(existing_pos + new_pos)))
+                                         existing_sense['pos'] = merged_pos
+                                         is_sense_present = True
+                                         break
+                                 
+                                 if not is_sense_present:
+                                     existing.senses.append(new_sense)
                  
                  # Break early logic from original code?
                  if found_entries and (len(truncated_lookup) - i) > 2: # Stop scanning if we are 2 chars shorter than longest match
