@@ -4,6 +4,9 @@ import threading
 import time
 import datetime
 import hashlib
+import io
+import base64
+from PIL import Image
 from typing import List, Optional
 
 from PyQt6.QtCore import QTimer, QPoint, QSize
@@ -165,7 +168,7 @@ class Popup(QWidget):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll_area.setStyleSheet("background: transparent;")
+        self._apply_scrollbar_theme()
         
         # Scroll area contents
         self.scroll_content_widget = QWidget()
@@ -219,6 +222,42 @@ class Popup(QWidget):
         self.presence_label.setStyleSheet("color: #8aa2b8; font-size: 12px;")
         self.presence_label.hide()
         self.content_layout.addWidget(self.presence_label)
+        
+    def _apply_scrollbar_theme(self):
+        """Apply a scrollbar stylesheet based on the current foreground color."""
+        # Calculate dynamic handle colors
+        fg_col = QColor(config.color_foreground)
+        
+        # Normal state: 30% opacity
+        rgba_normal = f"rgba({fg_col.red()}, {fg_col.green()}, {fg_col.blue()}, 0.3)"
+        
+        # Hover state: 50% opacity
+        rgba_hover = f"rgba({fg_col.red()}, {fg_col.green()}, {fg_col.blue()}, 0.5)"
+        
+        self.scroll_area.setStyleSheet(f"""
+            QScrollArea {{
+                background: transparent;
+            }}
+            QScrollBar:vertical {{
+                background: transparent;
+                width: 8px;
+                margin: 0px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {rgba_normal};
+                min-height: 20px;
+                border-radius: 4px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {rgba_hover};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+                background: transparent;
+            }}
+        """)
 
 
         self._last_presence_key = None
@@ -1303,10 +1342,23 @@ class Popup(QWidget):
 
         # Limit entries based on single_entry_mode setting
         max_entries = 1 if config.single_entry_mode else min(len(entries), MAX_DICT_ENTRIES)
+        # Prepare color with 60% opacity for separator (Hex #RRGGBBAA)
+        # Prepare solid blended color for separator (60% FG onto BG)
+        fg_col = QColor(config.color_foreground)
+        bg_col = QColor(config.color_background)
+        
+        # Calculate blended RGB: Result = FG * 0.6 + BG * 0.4
+        def blend(c1, c2, ratio):
+            return int(c1 * ratio + c2 * (1 - ratio))
+            
+        r = blend(fg_col.red(), bg_col.red(), 0.6)
+        g = blend(fg_col.green(), bg_col.green(), 0.6)
+        b = blend(fg_col.blue(), bg_col.blue(), 0.6)
+        
+        sep_color = f"#{r:02x}{g:02x}{b:02x}"
+        
+        
         for i, entry in enumerate(entries[:max_entries]):
-            if i > 0:
-                all_html_parts.append('<hr style="margin-top: 0px; margin-bottom: 0px;">')
-
             header_text_calc = entry.written_form
             if entry.reading: header_text_calc += f" [{entry.reading}]"
             if config.show_tags and entry.tags:
@@ -1367,7 +1419,18 @@ class Popup(QWidget):
                     regular_senses.append(sense)
 
             # --- HTML construction ---
-            header_html = f'<span style="color: {config.color_highlight_word}; font-size:{config.font_size_header}px;">{entry.written_form}</span>'
+            separator_html = ""
+            if i > 0:
+                # Add separator as part of the entry, with negative bottom margin to pull header closer
+                separator_html = (
+                    f'<div style="font-size: 0; line-height: 0;">'
+                    f'<table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-top: 20px; margin-bottom: 0px;">'
+                    f'<tr><td style="border-top: 1px solid {sep_color}; height: 0px; padding: 0;"></td></tr>'
+                    f'</table>'
+                    f'</div>'
+                )
+
+            header_html = f'{separator_html}<span style="color: {config.color_highlight_word}; font-size:{config.font_size_header}px;">{entry.written_form}</span>'
             if entry.reading: header_html += f' <span style="color: {config.color_highlight_reading}; font-size:{config.font_size_header - 2}px;">[{entry.reading}]</span>'
             if config.show_tags and entry.tags:
                 tags_str = ", ".join(sorted(list(entry.tags)))
@@ -1456,7 +1519,7 @@ class Popup(QWidget):
                     def_ratio = len(def_text_calc) / self.def_chars_per_line
                     max_ratio = max(max_ratio, def_ratio)
 
-            definitions_html_final = f'<div style="font-size:{config.font_size_definitions}px; color:{config.color_definitions};">{full_def_text_html}</div>'
+            definitions_html_final = f'<div style="font-size:{config.font_size_definitions}px; color:{config.color_definitions}; margin-top: -4px;">{full_def_text_html}</div>'
             all_html_parts.append(f"{header_html}{definitions_html_final}")
 
         full_html = "".join(all_html_parts)
@@ -1616,6 +1679,7 @@ class Popup(QWidget):
     def reapply_settings(self):
         logger.debug("Popup: Re-applying settings and triggering font recalibration.")
         self._apply_frame_stylesheet()
+        self._apply_scrollbar_theme()
         # By setting is_calibrated to False, the main loop will automatically
         # run _calibrate_empirically() again with the new font settings.
         self.is_calibrated = False
