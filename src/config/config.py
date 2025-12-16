@@ -78,7 +78,8 @@ class Config:
                 'show_hover_status': 'false',
                 'add_meikipop_tag': 'true',
                 'enable_screenshot': 'true',
-                'field_map': '{}'
+                'field_map': '{}',
+                'duplicate_check_fields': 'Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary'
             },
             'Yomitan': {
                 'enabled': 'false',
@@ -152,6 +153,10 @@ class Config:
             self.anki_field_map = json.loads(config.get('Anki', 'field_map', fallback='{}'))
         except json.JSONDecodeError:
             self.anki_field_map = {}
+        
+        # Configurable field names to search for duplicates (comma-separated)
+        dup_fields_str = config.get('Anki', 'duplicate_check_fields', fallback='Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary')
+        self.anki_duplicate_check_fields = [f.strip() for f in dup_fields_str.split(',') if f.strip()]
 
         self.yomitan_enabled = config.getboolean('Yomitan', 'enabled', fallback=False)
         self.yomitan_api_url = config.get('Yomitan', 'api_url', fallback='http://127.0.0.1:19633')
@@ -211,7 +216,8 @@ class Config:
             'show_hover_status': str(self.anki_show_hover_status).lower(),
             'add_meikipop_tag': str(self.anki_add_meikipop_tag).lower(),
             'enable_screenshot': str(self.anki_enable_screenshot).lower(),
-            'field_map': json.dumps(self.anki_field_map)
+            'field_map': json.dumps(self.anki_field_map),
+            'duplicate_check_fields': ','.join(self.anki_duplicate_check_fields)
         }
         config['Yomitan'] = {
             'enabled': str(self.yomitan_enabled).lower(),

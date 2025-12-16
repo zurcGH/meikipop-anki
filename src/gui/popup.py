@@ -15,8 +15,8 @@ from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
 from PyQt6.QtCore import QTimer, QPoint, QSize
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import Qt, pyqtSignal, QRect
-from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea
+from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo, QPainter
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea, QProgressBar
 
 from src.config.config import config, MAX_DICT_ENTRIES, IS_MACOS
 from src.dictionary.lookup import DictionaryEntry
@@ -107,10 +107,86 @@ class ScrollGuard(QWidget):
         # Any click on the guard (which means outside the popup) should dismiss
         self.popup.hide()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Keep loading bar at top, full width
+        if hasattr(self.popup, 'loading_bar'):
+             self.popup.loading_bar.setGeometry(0, 0, self.popup.width(), 2)
+
+
+
+class SimpleLoadingBar(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(2)
+        # Position is 0.0 to 1.0 (float)
+        self.position = 0.0
+        self.chunk_width = 0.2  # 20% of width
+        self.max_loops = 1
+        self.current_loop = 0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._animate)
+        self.timer.setInterval(10) # 10ms for smooth/fast animation
+
+    def set_loops(self, count):
+        self.max_loops = count
+
+    def _animate(self):
+        # Move right
+        self.position += 0.015 # Speed control
+        if self.position > 1.0 + self.chunk_width:
+             self.current_loop += 1
+             if self.current_loop >= self.max_loops:
+                 self.timer.stop()
+                 return
+             self.position = -self.chunk_width
+        self.update()
+
+    def show(self):
+        super().show()
+        self.position = 0.0
+        self.current_loop = 0
+        self.timer.start()
+        
+    def hide(self):
+        super().hide()
+        self.timer.stop()
+        self.position = 0.0
+        self.current_loop = 0
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        
+        # Determine color from config (mimic scrollbar/theme)
+        try:
+             fg_col = QColor(config.color_foreground)
+             # Use higher opacity (200/255) for visibility
+             c = QColor(fg_col.red(), fg_col.green(), fg_col.blue(), 200)
+        except:
+             c = QColor("#f0c674") # Fallback
+             
+        painter.fillRect(self.rect(), Qt.BrushStyle.NoBrush) # Transparent BG
+        
+        w = self.width()
+        h = self.height()
+        
+        chunk_w_px = w * self.chunk_width
+        # Interpolate position
+        x = (w + chunk_w_px) * self.position - chunk_w_px
+        
+        # Draw chunk
+        # Use QRect instead of QRectF for crisp edges on 2px height
+        painter.fillRect(int(x), 0, int(chunk_w_px), h, c)
 
 class Popup(QWidget):
+    # Signal for cross-thread Anki presence updates
+    anki_presence_updated = pyqtSignal(str, bool)  # (dedup_key, is_present)
+    
     def __init__(self, shared_state, input_loop):
         super().__init__()
+        
+        # Connect the signal for thread-safe UI updates
+        self.anki_presence_updated.connect(self._on_anki_presence_updated)
         
         # Guard window for scroll isolation
         self.guard = ScrollGuard(self)
@@ -128,6 +204,7 @@ class Popup(QWidget):
         self.deepl_shortcut_was_pressed = False
         self.jisho_shortcut_was_pressed = False
         self.last_manual_crop_rect = None  # remember last user crop so Alt+A can reuse it
+        self._anki_presence_status = None  # None=unknown, True=in Anki, False=not in Anki
 
         self.shared_state = shared_state
         self.input_loop = input_loop
@@ -136,6 +213,10 @@ class Popup(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.process_latest_data_loop)
         self.timer.start(10)
+        
+        # Caching for Anki presence
+        self._presence_cache = {}  # {word: bool}
+        self._anki_client = None   # Lazy loaded
 
         self.probe_label = QLabel()
         self.probe_label.setWordWrap(True)
@@ -162,12 +243,26 @@ class Popup(QWidget):
         main_layout.addWidget(self.frame)
 
         self.content_layout = QVBoxLayout(self.frame)
-        self.content_layout.setContentsMargins(10, 10, 10, 10)
+        self.content_layout.setContentsMargins(10, 6, 10, 10)
+
+        # Loading Bar (Top of card - Overlay)
+        # Parent to self (Popup) not frame, so it sits on top of everything
+        # Do NOT add to layout.
+        self.loading_bar = SimpleLoadingBar(self)
+        self.loading_bar.hide()
+        # Geometry is set in resizeEvent method (see below)
+        self.loading_bar.hide()
+        # Geometry is set in resizeEvent
+
+
 
         # Scroll Area
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        # Only show scrollbar when needed, don't reserve space when hidden
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._apply_scrollbar_theme()
         
         # Scroll area contents
@@ -223,6 +318,20 @@ class Popup(QWidget):
         self.presence_label.hide()
         self.content_layout.addWidget(self.presence_label)
         
+        # Anki status icon (circle with + in top-right corner)
+        self.anki_status_icon = QLabel(self.frame)
+        self.anki_status_icon.setTextFormat(Qt.TextFormat.RichText)
+        self.anki_status_icon.setStyleSheet("background: transparent;")
+        self.anki_status_icon.setFixedSize(20, 20)
+        self._update_anki_status_icon(None)  # Initialize hidden
+        self.anki_status_icon.hide()
+        
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Keep loading bar at top, full width
+        if hasattr(self, 'loading_bar'):
+             self.loading_bar.setGeometry(0, 0, self.width(), 2)
+
     def _apply_scrollbar_theme(self):
         """Apply a scrollbar stylesheet based on the current foreground color."""
         # Calculate dynamic handle colors
@@ -263,6 +372,34 @@ class Popup(QWidget):
         self._last_presence_key = None
 
         self.hide()
+
+    def _update_anki_status_icon(self, is_present: bool = None, loading: bool = False):
+        """Update the Anki status icon. Green = new word, Gray = in Anki, Semi-transparent gray = loading."""
+        if is_present is None and not loading:
+            self.anki_status_icon.hide()
+            return
+        
+        # Determine color and opacity
+        if loading:
+            color = "#888888"
+            opacity = "0.5"
+        elif is_present:
+            color = "#888888"  # Already in Anki
+            opacity = "1"
+        else:
+            color = "#4CAF50"  # New word - green
+            opacity = "1"
+        
+        html_icon = f'<span style="font-size: 18px; color: {color}; opacity: {opacity};">⊕</span>'
+        self.anki_status_icon.setText(html_icon)
+        
+        # Position in top-right corner of the frame (aligned with header)
+        frame_width = self.frame.width()
+        icon_x = frame_width - 28  # 20px icon + 8px margin
+        icon_y = 12  # Align with header text
+        self.anki_status_icon.move(icon_x, icon_y)
+        self.anki_status_icon.show()
+        self.anki_status_icon.raise_()
 
     def handle_link_click(self, url):
         if url == "anki":
@@ -360,6 +497,12 @@ class Popup(QWidget):
             crop_rect = self.last_manual_crop_rect
         # else: screenshot disabled, crop_rect stays None
         
+        # Show loading bar (indefinite)
+        # If already in Anki, run once (quick). If processing (adding), run twice (longer feedback).
+        loops = 1 if self._anki_presence_status else 2
+        self.loading_bar.set_loops(loops)
+        self.loading_bar.show()
+        
         logger.info("Spawning Anki add thread")
         threading.Thread(target=self._add_to_anki_thread, args=(crop_rect, latest_context, latest_data)).start()
 
@@ -424,22 +567,20 @@ class Popup(QWidget):
 
         safe_term = dedup_key.replace('"', '\\"')
         
-        # Dynamic Field Lookup
-        # We look for fields mapped to "Expression" or "Reading"
-        target_fields = []
+        # Use configurable field names from config.ini to find duplicates across all note types
+        common_fields = config.anki_duplicate_check_fields
+        
+        # Also include fields from user's configured field map that map to Expression/Reading/Word
+        configured_fields = []
         for field, source in config.anki_field_map.items():
-            if source in ["Expression", "Reading", "Word"]: # "Word" just in case
-                target_fields.append(field)
-                
-        # Fallback if no map: try common names
-        if not target_fields and model_fields:
-             target_fields = [
-                f for f in model_fields
-                if f.lower() in ["front", "word", "expression", "vocab", "kanji", "kana", "reading", "furigana"]
-            ]
+            if source in ["Expression", "Reading", "Word"]:
+                configured_fields.append(field)
+        
+        # Combine and deduplicate
+        target_fields = list(set(common_fields + configured_fields))
             
         for field_name in target_fields:
-            queries.append(f'deck:"{config.anki_deck_name}" "{field_name}:{safe_term}"')
+            queries.append(f'"{field_name}:{safe_term}"')
 
         existing_notes = []
         for query in queries:
@@ -454,23 +595,47 @@ class Popup(QWidget):
         return existing_notes, None
 
     def _check_anki_presence(self, dedup_key: str):
+        """Background thread - check if word exists in Anki and emit signal."""
         try:
-            from src.dictionary.anki_client import AnkiClient
-            anki = AnkiClient(config.anki_url)
-            existing_notes, _ = self._find_anki_notes_for_key(dedup_key, anki=anki)
+            # Check cache again just in case (race condition, though minor)
+            if dedup_key in self._presence_cache:
+                self.anki_presence_updated.emit(dedup_key, self._presence_cache[dedup_key])
+                return
+
+            if not self._anki_client:
+                from src.dictionary.anki_client import AnkiClient
+                self._anki_client = AnkiClient(config.anki_url)
+            
+            # Use the persistent client
+            existing_notes, _ = self._find_anki_notes_for_key(dedup_key, anki=self._anki_client)
             is_present = bool(existing_notes)
-
-            def update_label():
-                if dedup_key != self._last_presence_key:
-                    return  # stale
-                if is_present:
-                    self._set_presence_label(text="Anki: already added", color="#7ed87e", visible=True)
-                else:
-                    self._set_presence_label(text="Anki: new", color="#8aa2b8", visible=True)
-
-            QTimer.singleShot(0, update_label)
+            
+            # Emit signal to update UI in main thread
+            self.anki_presence_updated.emit(dedup_key, is_present)
         except Exception as e:
             logger.debug(f"Presence check failed: {e}")
+
+    def _on_anki_presence_updated(self, dedup_key: str, is_present: bool):
+        """Slot handler - runs in main thread to update UI."""
+        # Always cache the result
+        self._presence_cache[dedup_key] = is_present
+        
+        # Hide loading bar (e.g. if we were adding to Anki)
+        self.loading_bar.hide()
+        
+        if dedup_key != self._last_presence_key:
+            return  # stale, don't update UI for old word
+        
+        # Store the presence status and refresh content to update inline icon
+        self._anki_presence_status = is_present
+        
+        # Force content refresh to show the updated icon
+        latest_data, latest_context = self.get_latest_data()
+        if latest_data:
+            full_html, new_size = self._calculate_content_and_size_char_count(latest_data)
+            if full_html:
+                self.display_label.setText(full_html)
+                self.display_label.repaint()
 
     def open_jisho(self):
         latest_data, latest_context = self.get_latest_data()
@@ -1117,10 +1282,16 @@ class Popup(QWidget):
                 logger.info(f"Note created: {note_id}")
                 # Must use QTimer.singleShot to call Qt methods from background thread
                 QTimer.singleShot(0, lambda: self._show_status_message(f"Added: {word}", 3000))
-                # re-check presence to update UI blue/green
-                QTimer.singleShot(0, lambda w=word: self._check_anki_presence(w))
+                # Update UI immediately since we know it's now present
+                # Ensure we use the exact same key derivation logic as the presence check
+                dedup_key = (entry.written_form or entry.reading or "").strip()
+                logger.info(f"Emitting signal for key='{dedup_key}' from add_to_anki")
+                self.anki_presence_updated.emit(dedup_key, True)
             else:
                  logger.error("Failed to create note (no ID returned)")
+                 # We should technically use a signal for this too, but QTimer might be failing silently. 
+                 # If user sees status messages, then QTimer works? 
+                 # But signal emit is definitely safe directly.
                  QTimer.singleShot(0, lambda: self._show_status_message("Failed to add note", 3000))
         except Exception as e:
             logger.error(f"Failed to add note: {e}")
@@ -1247,6 +1418,13 @@ class Popup(QWidget):
                     if new_entry.written_form == old_entry.written_form and new_entry.reading == old_entry.reading:
                         reset_scroll = False
 
+                # ---- EARLY: Set presence status from cache BEFORE rendering ----
+                entry = latest_data[0]
+                presence_key = (entry.written_form or entry.reading or "").strip()
+                if presence_key and presence_key in self._presence_cache:
+                    self._anki_presence_status = self._presence_cache[presence_key]
+                # ----------------------------------------------------------------
+
                 # update popup content
                 full_html, new_size = self._calculate_content_and_size_char_count(latest_data)
                 
@@ -1257,6 +1435,12 @@ class Popup(QWidget):
                     # new_size is QSize(target_width, final_height)
                     # We should probably set popup window size too?
                     self.setFixedSize(new_size)
+                    
+                    # Reposition the Anki status icon after resize
+                    if self.anki_status_icon.isVisible():
+                        frame_width = self.frame.width()
+                        icon_x = frame_width - 28
+                        self.anki_status_icon.move(icon_x, 8)
                     
                     if reset_scroll:
                         self.scroll_area.verticalScrollBar().setValue(0)
@@ -1315,17 +1499,26 @@ class Popup(QWidget):
         except Exception as e:
             logger.exception("Error in process_latest_data_loop")
 
-        # Optional Anki presence indicator on hover
-        if config.anki_show_hover_status and latest_data:
+        # Anki presence check - trigger async fetch for uncached words
+        if latest_data:
             entry = latest_data[0]
             presence_key = (entry.written_form or entry.reading or "").strip()
+            
             if presence_key and presence_key != self._last_presence_key:
                 self._last_presence_key = presence_key
-                threading.Thread(target=self._check_anki_presence, args=(presence_key,), daemon=True).start()
-            elif not presence_key:
-                self._set_presence_label(visible=False)
+                
+                if presence_key in self._presence_cache:
+                    # Already cached
+                    self._anki_presence_status = self._presence_cache[presence_key]
+                else:
+                    # Not in cache, start async check
+                    self._anki_presence_status = None
+                    threading.Thread(target=self._check_anki_presence, args=(presence_key,), daemon=True).start()
+            
+            if not presence_key:
+                self._anki_presence_status = None
         else:
-            self._set_presence_label(visible=False)
+            self._anki_presence_status = None
 
         mouse_pos = QCursor.pos()
         self.move_to(mouse_pos.x(), mouse_pos.y())
@@ -1431,6 +1624,7 @@ class Popup(QWidget):
                 )
 
             header_html = f'{separator_html}<span style="color: {config.color_highlight_word}; font-size:{config.font_size_header}px;">{entry.written_form}</span>'
+            
             if entry.reading: header_html += f' <span style="color: {config.color_highlight_reading}; font-size:{config.font_size_header - 2}px;">[{entry.reading}]</span>'
             if config.show_tags and entry.tags:
                 tags_str = ", ".join(sorted(list(entry.tags)))
@@ -1454,6 +1648,33 @@ class Popup(QWidget):
                     else:
                         # Inline
                         header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">({deconj_str})</span>'
+            
+            # Wrap header in table for right-aligned icon (only for first entry)
+            if i == 0:
+                # Determine icon HTML based on status and config
+                # When show_hover_status is ON: gray=in Anki, green=new
+                # When show_hover_status is OFF: purple=in Anki, green=new
+                if self._anki_presence_status is None:
+                    # Loading state - gray if show_hover_status ON, green if OFF
+                    loading_color = "#888888" if config.anki_show_hover_status else "#4CAF50"
+                    icon_html = f'<span style="font-size: 16px; color: {loading_color}; opacity: 0.5;">⊕</span>'
+                elif self._anki_presence_status:
+                    # Already in Anki - gray if show_hover_status ON, purple if OFF
+                    in_anki_color = "#888888" if config.anki_show_hover_status else "#D999EC"
+                    icon_html = f'<span style="font-size: 16px; color: {in_anki_color};">⊕</span>'
+                else:
+                    # New word - always green
+                    icon_html = '<span style="font-size: 16px; color: #4CAF50;">⊕</span>'
+                
+                # Use table to push icon to right
+                header_html = (
+                    f'<table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 0;">'
+                    f'<tr>'
+                    f'<td style="vertical-align: top;">{header_html}</td>'
+                    f'<td style="vertical-align: top; text-align: right; width: 20px; padding-top: 4px;">{icon_html}</td>'
+                    f'</tr>'
+                    f'</table>'
+                )
             # Group senses by source (preserves order)
             from itertools import groupby
             
@@ -1530,39 +1751,42 @@ class Popup(QWidget):
 
         margins = self.content_layout.contentsMargins()
         border_width = 1
-        horizontal_padding = margins.left() + margins.right() + (border_width * 2) + 25 # +25 for scrollbar
+        scrollbar_width = 25
+        base_horizontal_padding = margins.left() + margins.right() + (border_width * 2)
+        horizontal_padding_with_scroll = base_horizontal_padding + scrollbar_width
+        
         vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
 
         # Target width from config
         target_width = config.max_width
         
-        # Calculate content height with this width
-        self.probe_label.setText(full_html)
-        self.probe_label.setFixedWidth(target_width - horizontal_padding)
-        content_height = self.probe_label.heightForWidth(target_width - horizontal_padding)
-        
-        # Determine final window height
-        # Include footer height in calculation?
+        # Determine footer height first
         footer_height = self.footer_label.sizeHint().height() + 10 # + margin
-        
-        # We want the window height to be content + footer, capped at max_height.
-        # But wait, max_height should include footer.
-        # So scroll area gets (max_height - footer).
-        
-        total_content_height = content_height + vertical_padding + footer_height
-        
-        final_height = min(total_content_height, config.max_height)
-        
-        # Optional: Shrink width if content is very narrow? 
-        # For now, stick to fixed width as requested/implied by "Window Size" config.
-        # But if we want it to look like a tooltip, maybe dynamic width is better.
-        # User asked for "size configuration", which often means "max size".
-        # Let's start with Fixed Width = Max Width for stability, 
-        # as calculating "minimum width" for rich text is hard.
 
-        # Also need to ensure display_label in the real UI has the same width set
-        self.display_label.setFixedWidth(target_width - horizontal_padding)
-        self.footer_label.setFixedWidth(target_width - horizontal_padding)
+        # First pass: Calculate height assuming NO scrollbar (wider content area)
+        self.probe_label.setText(full_html)
+        self.probe_label.setFixedWidth(target_width - base_horizontal_padding)
+        content_height_no_scroll = self.probe_label.heightForWidth(target_width - base_horizontal_padding)
+        
+        total_height_no_scroll = content_height_no_scroll + vertical_padding + footer_height
+        
+        # Check if we need a scrollbar
+        if total_height_no_scroll <= config.max_height:
+            # No scrollbar needed! Use wider layout.
+            final_horizontal_padding = base_horizontal_padding
+            final_height = total_height_no_scroll
+        else:
+            # Scrollbar needed. Recalculate height with narrower content area.
+            self.probe_label.setFixedWidth(target_width - horizontal_padding_with_scroll)
+            content_height_with_scroll = self.probe_label.heightForWidth(target_width - horizontal_padding_with_scroll)
+            total_height_with_scroll = content_height_with_scroll + vertical_padding + footer_height
+            
+            final_horizontal_padding = horizontal_padding_with_scroll
+            final_height = min(total_height_with_scroll, config.max_height)
+
+        # Apply final width to labels
+        self.display_label.setFixedWidth(target_width - final_horizontal_padding)
+        self.footer_label.setFixedWidth(target_width - final_horizontal_padding)
 
         return full_html, QSize(target_width, final_height)
 
