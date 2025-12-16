@@ -77,9 +77,11 @@ class Config:
                 'url': 'http://127.0.0.1:8765',
                 'show_hover_status': 'false',
                 'add_meikipop_tag': 'true',
+                'add_document_title_tag': 'true',
                 'enable_screenshot': 'true',
                 'field_map': '{}',
-                'duplicate_check_fields': 'Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary'
+                'duplicate_check_fields': 'Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary',
+                'sentence_truncation_delimiters': '。'
             },
             'Yomitan': {
                 'enabled': 'false',
@@ -96,7 +98,7 @@ class Config:
 
         # Step 2: Load from config.ini, creating it if it doesn't exist
         try:
-            if not config.read('config.ini'):
+            if not config.read('config.ini', encoding='utf-8'):
                 with open('config.ini', 'w', encoding='utf-8') as configfile:
                     config.write(configfile)
                 logger.info("config.ini not found, created with default settings.")
@@ -147,6 +149,7 @@ class Config:
         self.anki_url = config.get('Anki', 'url', fallback='http://127.0.0.1:8765')
         self.anki_show_hover_status = config.getboolean('Anki', 'show_hover_status', fallback=False)
         self.anki_add_meikipop_tag = config.getboolean('Anki', 'add_meikipop_tag', fallback=True)
+        self.anki_add_document_title_tag = config.getboolean('Anki', 'add_document_title_tag', fallback=True)
         self.anki_enable_screenshot = config.getboolean('Anki', 'enable_screenshot', fallback=True)
         
         try:
@@ -157,6 +160,11 @@ class Config:
         # Configurable field names to search for duplicates (comma-separated)
         dup_fields_str = config.get('Anki', 'duplicate_check_fields', fallback='Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary')
         self.anki_duplicate_check_fields = [f.strip() for f in dup_fields_str.split(',') if f.strip()]
+
+        # Configurable delimiters for sentence truncation
+        # Stored as comma-separated string, parsed into list
+        trunc_delims_str = config.get('Anki', 'sentence_truncation_delimiters', fallback='。')
+        self.anki_sentence_delimiters = [d.strip() for d in trunc_delims_str.split(',') if d.strip()]
 
         self.yomitan_enabled = config.getboolean('Yomitan', 'enabled', fallback=False)
         self.yomitan_api_url = config.get('Yomitan', 'api_url', fallback='http://127.0.0.1:19633')
@@ -215,9 +223,11 @@ class Config:
             'url': self.anki_url,
             'show_hover_status': str(self.anki_show_hover_status).lower(),
             'add_meikipop_tag': str(self.anki_add_meikipop_tag).lower(),
+            'add_document_title_tag': str(self.anki_add_document_title_tag).lower(),
             'enable_screenshot': str(self.anki_enable_screenshot).lower(),
             'field_map': json.dumps(self.anki_field_map),
-            'duplicate_check_fields': ','.join(self.anki_duplicate_check_fields)
+            'duplicate_check_fields': ','.join(self.anki_duplicate_check_fields),
+            'sentence_truncation_delimiters': ','.join(self.anki_sentence_delimiters)
         }
         config['Yomitan'] = {
             'enabled': str(self.yomitan_enabled).lower(),

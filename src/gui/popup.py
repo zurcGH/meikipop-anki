@@ -9,14 +9,12 @@ import base64
 from PIL import Image
 from typing import List, Optional
 
-from PyQt6.QtCore import QTimer, QPoint, QSize
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
-from PyQt6.QtCore import QTimer, QPoint, QSize
-from PyQt6.QtCore import Qt
-from PyQt6.QtCore import Qt, pyqtSignal, QRect
+from PyQt6.QtCore import QTimer, QPoint, QSize, Qt, pyqtSignal, QRect
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo, QPainter
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea, QProgressBar
+
+import re
+
 
 from src.config.config import config, MAX_DICT_ENTRIES, IS_MACOS
 from src.dictionary.lookup import DictionaryEntry
@@ -252,7 +250,7 @@ class Popup(QWidget):
         self.loading_bar.hide()
         # Geometry is set in resizeEvent method (see below)
         self.loading_bar.hide()
-        # Geometry is set in resizeEvent
+        # Geometry is set in resizeEvent method (see below)
 
 
 
@@ -532,7 +530,7 @@ class Popup(QWidget):
         tags = []
         if config.anki_add_meikipop_tag:
             tags.append("meikipop")
-        if document_title:
+        if config.anki_add_document_title_tag and document_title:
             # Sanitize: Anki tags can't have spaces, replace with underscores
             sanitized = re.sub(r'\s+', '_', document_title.strip())
             # Remove other problematic characters
@@ -982,7 +980,6 @@ class Popup(QWidget):
         
         # If we have match_len from the entry, trust it to determine the "Word" length in the raw string.
         # This prevents including suffixes that HitScanner might have greedily grabbed.
-        logger.info(f"CLOZE DEBUG: Raw='{raw_lookup_term}', EntryMatchLen={getattr(entry, 'match_len', 'N/A')}")
         
         if getattr(entry, 'match_len', 0) and len(raw_lookup_term) >= entry.match_len:
              lookup_term = raw_lookup_term[:entry.match_len]
@@ -1003,12 +1000,11 @@ class Popup(QWidget):
                 norm_lookup = unicodedata.normalize('NFKC', lookup_term)
                 norm_dict = unicodedata.normalize('NFKC', dict_word)
                 if norm_lookup == norm_dict:
-                    logger.info(f"Smart Restoration: Swapping OCR '{lookup_term}' with Dict '{dict_word}'")
+                    # Smart Restoration: Swapping OCR '{lookup_term}' with Dict '{dict_word}'
                     lookup_term = dict_word
         except Exception as e:
             logger.error(f"Error in Smart Restoration: {e}")
 
-        logger.info(f"CLOZE DEBUG: Final LookupTerm='{lookup_term}'")
              
         cloze_body = lookup_term
         cloze_suffix = ""
@@ -1031,7 +1027,6 @@ class Popup(QWidget):
                     # We found usage of the fullwidth version, so we should consider that the "ocr_term" for length calcs
                     ocr_term = fullwidth_ocr_term
 
-            logger.info(f"SENTENCE DEBUG: OcrTerm='{ocr_term}', SentenceClean='{sentence_clean}', Idx={idx}")
             
             if idx != -1:
                 cloze_prefix = sentence_clean[:idx]
@@ -1054,6 +1049,54 @@ class Popup(QWidget):
                 # The 'Smart Restore' logic is still valid: it swaps OCR -> Dict if NFKC matches.
                 
                 cloze_suffix = sentence_clean[idx + len(ocr_term):] # Resume after the OCR version in the sentence
+                
+                # Dynamic Truncation based on configurable delimiters
+                delims = config.anki_sentence_delimiters # e.g. ['。', '!', '?']
+                
+                if delims:
+                    import re # Fix for NameError: free variable 're'
+                    # Escape chars for regex (e.g. '?')
+                    safe_delims = [re.escape(d) for d in delims]
+                    
+                    # Pattern to match ANY delimiter sequence (greedily 1 or more)
+                    # Use non-capturing group (?:...) and + quantifier
+                    # e.g. (?:。|!|\?)+
+                    delim_pattern = f"(?:{'|'.join(safe_delims)})+"
+                    
+                    # Truncate Prefix (Start AFTER the last delimiter)
+                    # We want to find the last occurrence of any delimiter in prefix
+                    # We can use rfind if it was one char, but for multiple we need regex search.
+                    # Or brute force: find max index of all delimiters?
+                    last_delim_idx = -1
+                    for match in re.finditer(delim_pattern, cloze_prefix):
+                        if match.start() > last_delim_idx:
+                            last_delim_idx = match.start()
+                    
+                    if last_delim_idx != -1:
+                         # Cut everything up to and including the delimiter
+                         # Use match.end() logic conceptually, but for single char delimiter end() is start()+1
+                         # If we assume delimiters are 1 char? They might not be.
+                         # re.finditer gives match objects.
+                         # Let's verify 'last_delim_idx' logic.
+                         # To get the END of the match:
+                         
+                         end_of_last_match = -1
+                         for match in re.finditer(delim_pattern, cloze_prefix):
+                             if match.end() > end_of_last_match:
+                                 end_of_last_match = match.end()
+                                 
+                         if end_of_last_match != -1:
+                             cloze_prefix = cloze_prefix[end_of_last_match:]
+
+
+                    # Truncate Suffix (End AT the first delimiter)
+                    # We want to find the FIRST occurrence of any delimiter
+                    first_delim_match = re.search(delim_pattern, cloze_suffix)
+                    if first_delim_match:
+                         # Include the delimiter in the sentence
+                         end_idx = first_delim_match.end()
+                         cloze_suffix = cloze_suffix[:end_idx]
+
             else:
                 # Fallback if find fails (shouldn't happen if logic holds)
                  pass
@@ -1334,12 +1377,7 @@ class Popup(QWidget):
         # Log font info
         actual_font = self.display_label.font()
         font_info = QFontInfo(actual_font)
-        logger.debug(f"[FONT DEBUG] Requested font family: '{config.font_family}' (or default)")
-        logger.debug(f"[FONT DEBUG]   -> Actual resolved font family: '{font_info.family()}'")
-        logger.debug(f"[FONT DEBUG]   -> Actual style name: '{font_info.styleName()}'")
-        logger.debug(f"[FONT DEBUG]   -> Actual point size: {font_info.pointSize()}")
-        logger.debug(f"[FONT DEBUG]   -> Actual pixel size: {font_info.pixelSize()}")
-        logger.debug(f"[FONT DEBUG]   -> Is it bold? {font_info.bold()}")
+
 
         margins = self.content_layout.contentsMargins()
         border_width = 1
@@ -1358,9 +1396,7 @@ class Popup(QWidget):
         def_metrics = QFontMetrics(def_font)
         self.def_chars_per_line = self._find_chars_for_width(def_metrics, "Definition")
 
-        logger.debug(f"[CALIBRATE] Max content width: {self.max_content_width}px")
-        logger.debug(f"[CALIBRATE] Empirically found {self.header_chars_per_line} header chars/line")
-        logger.debug(f"[CALIBRATE] Empirically found {self.def_chars_per_line} definition chars/line")
+
         self.is_calibrated = True
 
     def _find_chars_for_width(self, metrics: QFontMetrics, name: str) -> int:

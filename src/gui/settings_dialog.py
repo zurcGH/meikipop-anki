@@ -1,4 +1,5 @@
 # src/gui/settings_dialog.py
+import logging
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QIcon, QKeySequence
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
@@ -66,7 +67,10 @@ THEMES = {
         "background_opacity": 245,
     },
     "Custom": {}
+
 }
+
+logger = logging.getLogger(__name__)
 
 
 class ShortcutEdit(QLineEdit):
@@ -348,12 +352,7 @@ class SettingsDialog(QDialog):
         self.show_pitch_accent_check.setToolTip("Show pitch accent information in the popup header.")
         self.show_pitch_accent_check.toggled.connect(self.preview_settings)
         self.popup_layout.addRow("  Show Pitch Accent:", self.show_pitch_accent_check)
-        
-        self.show_keyboard_shortcuts_check = QCheckBox()
-        self.show_keyboard_shortcuts_check.setChecked(config.show_keyboard_shortcuts)
-        self.show_keyboard_shortcuts_check.setToolTip("Show keyboard shortcuts in the popup footer (Alt+A, Alt+C, etc.).")
-        self.show_keyboard_shortcuts_check.toggled.connect(self.preview_settings)
-        self.popup_layout.addRow("  Show Keyboard Shortcuts:", self.show_keyboard_shortcuts_check)
+
         
         self.prevent_bg_scroll_check = QCheckBox()
         self.prevent_bg_scroll_check.setChecked(config.prevent_background_scroll)
@@ -572,7 +571,7 @@ class SettingsDialog(QDialog):
             
         except Exception as e:
             # Maybe show status label?
-            print(f"Failed to connect to Anki: {e}")
+            logger.error(f"Failed to connect to Anki: {e}")
 
     def on_model_changed(self, model_name):
         """Fetch fields for the selected model and rebuild mapping UI."""
@@ -615,7 +614,7 @@ class SettingsDialog(QDialog):
                 self.mapping_layout.addRow(f"{field}:", combo)
                 self.field_map_widgets[field] = combo
         except Exception as e:
-            print(f"Failed to fetch fields: {e}")
+            logger.error(f"Failed to fetch fields: {e}")
 
     def on_combo_insert(self, combo: QComboBox, index: int):
         """
@@ -681,7 +680,7 @@ class SettingsDialog(QDialog):
         config.show_frequency = self.show_frequency_check.isChecked()
         config.show_pitch_accent = self.show_pitch_accent_check.isChecked()
         config.anki_show_hover_status = self.anki_hover_status_check.isChecked()
-        config.show_keyboard_shortcuts = self.show_keyboard_shortcuts_check.isChecked()
+
         config.prevent_background_scroll = self.prevent_bg_scroll_check.isChecked()
         config.single_entry_mode = self.single_entry_check.isChecked()
         

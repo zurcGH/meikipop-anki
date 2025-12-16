@@ -313,12 +313,12 @@ class YomitanClient:
                      orig = src.get('originalText', '').strip()
                      deinf = src.get('deinflectedText', '').strip()
                      
-                     logger.info(f"[YomitanDebug] Checking src: orig='{orig}', deinf='{deinf}'")
+                     
                      
                      # If they differ and deinflected matches our entry headword (approx), it's a valid deinflection
                      if orig and deinf and orig != deinf:
                          deconjugation_process.append(f"from {orig}")
-                         logger.info(f"[YomitanDebug] Added fallback deconj: from {orig}")
+
                          break # Only show one primary source
         
         # Convert to tuple for DictionaryEntry
