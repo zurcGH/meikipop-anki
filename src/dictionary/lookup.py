@@ -1,23 +1,15 @@
 # src/dictionary/lookup.py
 import logging
-import re
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
-from typing import Set, Dict, Tuple, List
+from typing import List
 
 from src.config.config import config, MAX_DICT_ENTRIES
-from src.dictionary.customdict import Dictionary, DictionaryEntry
-from src.dictionary.deconjugator import Deconjugator, Form
+from src.dictionary.customdict import DictionaryEntry
 from src.dictionary.yomitan_client import YomitanClient
 
-KANJI_REGEX = re.compile(r'[\u4e00-\u9faf]')
 JAPANESE_SEPARATORS = {"、", "。", "「", "」", "｛", "｝", "（", "）", "【", "】", "『", "』", "〈", "〉", "《", "》", "：", "・", "／",
                        "…", "︙", "‥", "︰", "＋", "＝", "－", "÷", "？", "！", "．", "～", "―", "!", "?"}
-
-
-
-
 
 logger = logging.getLogger(__name__)
 
@@ -28,33 +20,16 @@ class Lookup(threading.Thread):
         self.popup_window = popup_window
         self.last_hit_result = None
 
-        self.dictionary = Dictionary()
         self.lookup_cache = OrderedDict()
+        self.CACHE_SIZE = 500
 
         # Initialize Yomitan Client
         self.yomitan_client = None
-        # Check config for enabled status
-        # Note: config.yomitan_enabled might need to be accessed directly if not prop
-        # It is a property in Config class instance 'config'
         if config.is_enabled and config.yomitan_enabled: 
             self.yomitan_client = YomitanClient(config.yomitan_api_url)
-            logger.info("Yomitan API mode enabled. Skipping local dictionary load.")
+            logger.info("Yomitan API mode initialized.")
         else:
-            if not self.dictionary.load_dictionary('jmdict_enhanced.pkl'):
-                # raise RuntimeError("Failed to load dictionary.")
-                # Don't crash if it's missing, just log error, maybe user wants to rely on extra dicts?
-                # But original code raised RuntimeError.
-                logger.error("Failed to load jmdict_enhanced.pkl")
-            
-            # Load extra dictionaries (Yomichan/Yomitan)
-            if config.extra_dictionaries_dir:
-                self.dictionary.import_yomichan_directory(config.extra_dictionaries_dir)
-
-        self.deconjugator = Deconjugator(self.dictionary.deconjugator_rules)
-
-
-
-        self.CACHE_SIZE = 500
+            logger.warning("Yomitan API is disabled in config. No lookup will be performed.")
 
     def run(self):
         logger.debug("Lookup thread started.")
@@ -86,232 +61,8 @@ class Lookup(threading.Thread):
             
         if self.yomitan_client and config.yomitan_enabled:
              return self._lookup_yomitan(lookup_string)
-        logger.info(f"Looking up: {lookup_string}")  # keep at info level so people know whats up
-
-        cleaned_lookup_string = lookup_string.strip()
-        for i, char in enumerate(cleaned_lookup_string):
-            if char in JAPANESE_SEPARATORS:
-                cleaned_lookup_string = cleaned_lookup_string[:i]
-                break
-
-        truncated_lookup = cleaned_lookup_string[:config.max_lookup_length]
-
-        if truncated_lookup in self.lookup_cache:
-            self.lookup_cache.move_to_end(truncated_lookup)
-            return self.lookup_cache[truncated_lookup]
-
-        all_found_entries: Dict[int, Tuple[dict, Form, int]] = {}
-        found_primary_match = False
-
-        logger.trace(f"--- STARTING LOOKUP FOR: '{truncated_lookup}' ---")
-
-        for i in range(len(truncated_lookup), 0, -1):
-            prefix = truncated_lookup[:i]
-            if not prefix: continue
-
-            logger.trace(f"  [Lookup] Checking prefix: '{prefix}'")
-            deconjugated_forms = self.deconjugator.deconjugate(prefix)
-            deconjugated_forms.add(Form(text=prefix))
-
-            if len(deconjugated_forms) > 1:
-                deconjugated_forms_text = {f.text for f in deconjugated_forms}
-                logger.trace(f"    [Decon] for '{prefix}' returned: {deconjugated_forms_text}")
-
-            current_prefix_results = []
-
-            for form in deconjugated_forms:
-                entry_indices = []
-                if self._is_kana_only(form.text):
-                    entry_indices = self.dictionary.lookup_kana.get(form.text, [])
-                else:
-                    entry_indices = self.dictionary.lookup_kan.get(form.text, [])
-
-                # After getting potential entries, filter them based on Part of Speech tags
-                validated_indices = []
-                for index in entry_indices:
-                    entry = self.dictionary.entries[index]
-
-                    # If the form has no tags, it's a direct match, always valid.
-                    if not form.tags:
-                        validated_indices.append(index)
-                        continue
-
-                    # If the form has tags, the entry must contain that tag as a part of speech.
-                    required_pos = form.tags[-1]
-                    all_pos_for_entry = {pos for sense in entry['senses'] for pos in sense['pos']}
-                    if required_pos in all_pos_for_entry:
-                        validated_indices.append(index)
-                    else:
-                        logger.trace(
-                            f"      - Pruning Entry ID {entry['id']} ('{entry['kebs'][0] if entry['kebs'] else entry['rebs'][0]}'). Deconj required POS '{required_pos}', but entry only has {all_pos_for_entry}")
-
-                entry_indices = validated_indices
-
-                # strict_alternatives logic
-                if found_primary_match and self._is_kana_only(prefix):
-                    filtered_indices = []
-                    logger.trace(f"    [Filter ACTIVE] for prefix '{prefix}'")
-                    for index in entry_indices:
-                        entry = self.dictionary.entries[index]
-                        misc_tags = self._get_misc_tags(entry)
-
-                        passes_filter = not entry['kebs'] or 'uk' in misc_tags or 'ek' in misc_tags
-                        written_form_for_log = entry['kebs'][0] if entry['kebs'] else entry['rebs'][0]
-                        logger.trace(f"      - Checking Entry ID {entry['id']} ('{written_form_for_log}')")
-                        logger.trace(f"        - Has Kanji ('kebs'): {bool(entry['kebs'])}")
-                        logger.trace(f"        - Misc Tags: {misc_tags}")
-                        logger.trace(f"        - Filter Result: {'PASS' if passes_filter else 'BLOCK'}")
-
-                        if passes_filter:
-                            filtered_indices.append(index)
-                    entry_indices = filtered_indices
-
-                for index in set(entry_indices):
-                    current_prefix_results.append((self.dictionary.entries[index], form, len(prefix)))
-
-            if current_prefix_results:
-                if not found_primary_match:
-                    logger.trace(f"  [Lookup] Found primary match with prefix: '{prefix}'")
-                    found_primary_match = True
-
-                for entry, form, match_len in current_prefix_results:
-                    # Keep the best match for each entry ID (longest match_len, or first if equal)
-                    if entry['id'] not in all_found_entries:
-                        all_found_entries[entry['id']] = (entry, form, match_len)
-                    else:
-                        # If we already have this entry, keep the one with longer match_len
-                        existing_entry, existing_form, existing_match_len = all_found_entries[entry['id']]
-                        if match_len > existing_match_len:
-                            all_found_entries[entry['id']] = (entry, form, match_len)
-
-        results = self._format_and_sort_results(list(all_found_entries.values()), truncated_lookup)
-
-        self.lookup_cache[truncated_lookup] = results[:MAX_DICT_ENTRIES]
-        if len(self.lookup_cache) > self.CACHE_SIZE:
-            self.lookup_cache.popitem(last=False)
-
-        return results[:MAX_DICT_ENTRIES]
-
-    def _is_kana_only(self, text: str) -> bool:
-        return not KANJI_REGEX.search(text)
-
-    def _get_misc_tags(self, entry: dict) -> Set[str]:
-        tags = set()
-        for sense in entry.get('raw_sense', []):
-            for misc in sense.get('misc', []):
-                tags.add(misc.strip('&;'))
-        return tags
-
-    def _get_frequency_tags(self, entry: dict) -> Set[str]:
-        tags = set()
-        for k_ele in entry.get('raw_k_ele', []):
-            for pri in k_ele.get('pri', []):
-                tags.add(pri)
-        for r_ele in entry.get('raw_r_ele', []):
-            for pri in r_ele.get('pri', []):
-                tags.add(pri)
-        return tags
-
-    def _prefers_kana(self, misc_tags: Set[str]) -> bool:
-        return 'uk' in misc_tags or 'ek' in misc_tags
-
-    def _prefers_kanji(self, misc_tags: Set[str]) -> bool:
-        return 'uK' in misc_tags or 'eK' in misc_tags
-
-    def _is_irregular(self, entry: dict, reading: str, spelling: str) -> bool:
-        for r_ele in entry.get('raw_r_ele', []):
-            if r_ele['reb'] == reading:
-                for info in r_ele.get('inf', []):
-                    if info.strip('&;') in {'ik', 'ok', 'io'}: return True
-        for k_ele in entry.get('raw_k_ele', []):
-            if k_ele['keb'] == spelling:
-                for info in k_ele.get('inf', []):
-                    if info.strip('&;') in {'iK', 'oK'}: return True
-        return False
-
-    def _has_priority(self, entry: dict) -> bool:
-        if any(k.get('pri') for k in entry.get('raw_k_ele', [])): return True
-        if any(r.get('pri') for r in entry.get('raw_r_ele', [])): return True
-        return False
-
-    def _all_senses_have_tag(self, entry: dict, tags_to_check: Set[str]) -> bool:
-        senses = entry.get('raw_sense', [])
-        if not senses: return False
-        for sense in senses:
-            sense_misc = {m.strip('&;') for m in sense.get('misc', [])}
-            if not sense_misc.intersection(tags_to_check):
-                return False
-        return True
-
-    def _format_and_sort_results(self, entries_with_forms: list, original_lookup: str) -> List[DictionaryEntry]:
-        merged_entries: Dict[str, Dict] = {}  # Key is just written_form now
-        for entry_data, form, match_len in entries_with_forms:
-            matched_reading = ""
-            primary_keb = ""
-            if self._is_kana_only(form.text):
-                matched_reading = form.text
-                for k in entry_data['raw_k_ele']:
-                    restrs = k.get('restr', [])
-                    if not restrs or matched_reading in restrs:
-                        primary_keb = k['keb']
-                        break
-                if not primary_keb and entry_data['kebs']:
-                    primary_keb = entry_data['kebs'][0]
-            else:
-                primary_keb = form.text
-                for r in entry_data['raw_r_ele']:
-                    restrs = r.get('restr', [])
-                    if not restrs or primary_keb in restrs:
-                        matched_reading = r['reb']
-                        break
-                if not matched_reading and entry_data['rebs']:
-                    matched_reading = entry_data['rebs'][0]
-
-            written_form = primary_keb if primary_keb else matched_reading
-            reading_to_display = matched_reading if primary_keb else ""
-
-            priority = self._calculate_priority(entry_data, form, match_len, original_lookup, written_form,
-                                                matched_reading)
-
-            # If we've already seen this written_form, merge the information
-            if written_form in merged_entries:
-                existing = merged_entries[written_form]
-                # Merge senses
-                existing['senses'].extend(list(entry_data['senses']))
-                # Merge tags
-                existing['tags'].update(self._get_misc_tags(entry_data))
-                # Merge frequency tags
-                existing['frequency_tags'].update(self._get_frequency_tags(entry_data))
-                # Update priority if this one is higher?
-                # For now keep max priority? Or sum?
-                # Let's keep existing logic simple.
-                continue
-            
-            merged_entries[written_form] = {
-                "id": entry_data['id'],
-                "written_form": written_form,
-                "reading": reading_to_display, "senses": list(entry_data['senses']),
-                "tags": self._get_misc_tags(entry_data),
-                "frequency_tags": self._get_frequency_tags(entry_data),
-                "deconjugation_process": form.process,
-                "priority": priority,
-                "match_len": match_len
-            }
-
-        final_results_as_dicts = list(merged_entries.values())
-        final_results_as_dicts.sort(key=lambda x: (x['match_len'], x['priority']), reverse=True)
         
-        # Final deduplication: ensure each entry ID appears only once
-        seen_ids_in_results: Set[int] = set()
-        deduplicated_results = []
-        for val in final_results_as_dicts:
-            if val['id'] not in seen_ids_in_results:
-                seen_ids_in_results.add(val['id'])
-                # del val['match_len']  <-- STOP DELETING THIS
-                # Val contains 'match_len', which matches the field name in DictionaryEntry
-                deduplicated_results.append(DictionaryEntry(**val))
-        
-        return deduplicated_results
+        return []
 
     def _lookup_yomitan(self, lookup_string: str) -> List[DictionaryEntry]:
         logger.info(f"Looking up in Yomitan API: {lookup_string}")
@@ -327,41 +78,6 @@ class Lookup(threading.Thread):
         if truncated_lookup in self.lookup_cache:
             self.lookup_cache.move_to_end(truncated_lookup)
             return self.lookup_cache[truncated_lookup]
-            
-        # Try finding longest prefix match
-        # Since API calls are expensive, maybe we shouldn't scan every char?
-        # But if we don't, we miss compound words or verbs.
-        # But unlike local dict, we can't just check 'if prefix in index'.
-        # We have to ASK the API.
-        # Ideally, we call API with full string and let it parse? 
-        # But /termEntries takes a term.
-        # If we send "tabetai", and dict has "taberu", we rely on Yomi deinflection.
-        # If we send "tabetai desu", Yomi might fail if it expects exact term or valid deinflected term.
-        # So we SHOULD scan.
-        # Optimization: Start from longest. If found, stop?
-        # Standard lookup logic continues scanning to find SHORTER matches too?
-        # No: "for i in range(...): matches = self.dictionary.lookup_entry(prefix)... if matches: found_primary_match=True".
-        # It sets `found_primary_match` but continues loop?
-        # Actually: 
-        # for i in range(...):
-        #    ...
-        #    matches = list(self.dictionary.lookup_entry(...))
-        #    if matches: 
-        #       found_primary_match = True
-        #       ...
-        #    elif found_primary_match and (len(truncated_lookup) - i) > 4: break
-        # It tries to find sub-matches too, but stops if we go too far from primary match.
-        
-        # For API, doing 20 requests is bad.
-        # Let's try simpler strategy: Just 3-4 attempts?
-        # Or Just longest?
-        # User wants "yomichan behavior". Yomichan scans from cursor.
-        # If text is "tabetai", length 7.
-        # Req("tabetai") -> Found (e.g. tabetai or taberu) -> Return.
-        # If not found -> Req("beta")? No. Req("tabeta")...
-        
-        # Let's try the loop but return immediately on first good hit to save speed.
-        # Or limit loop to top N attempts?
         
         found_entries = []
         seen_keys = set()
@@ -369,8 +85,6 @@ class Lookup(threading.Thread):
         # Scan decreasing length
         for i in range(len(truncated_lookup), 0, -1):
              prefix = truncated_lookup[:i]
-             
-             # Optimization: Skip single kana if we haven't found anything yet? No.
              
              entries = self.yomitan_client.lookup(prefix)
              if entries:
@@ -421,38 +135,3 @@ class Lookup(threading.Thread):
              self.lookup_cache.popitem(last=False)
              
         return found_entries
-
-    def _calculate_priority(self, entry_data, form, match_len, original_lookup, written_form, reading) -> float:
-        is_original_lookup_kana = self._is_kana_only(original_lookup)
-        priority = float(entry_data['id']) / -10000000.0
-        priority += match_len
-        is_kana_only_entry = not entry_data['kebs']
-        is_exact_match = len(form.process) == 0
-        if is_original_lookup_kana and is_kana_only_entry and is_exact_match:
-            priority += 100
-
-        misc_tags = self._get_misc_tags(entry_data)
-        if is_original_lookup_kana:
-            if self._prefers_kana(misc_tags): priority += 10
-            if self._prefers_kanji(misc_tags): priority -= 12
-        else:
-            if self._prefers_kana(misc_tags): priority -= 10
-            if self._prefers_kanji(misc_tags): priority += 12
-
-        if self._is_irregular(entry_data, reading, written_form):
-            priority -= 50
-        if self._has_priority(entry_data):
-            priority += 30
-        if self._all_senses_have_tag(entry_data, {'obs', 'rare', 'obsc'}):
-            priority -= 5
-        if len(entry_data['senses']) >= 3:
-            priority += 3
-
-        bonus = 0
-        bonus_reading = self.dictionary.priority_map.get(("", reading), 0)
-        bonus_written = self.dictionary.priority_map.get((written_form, reading), 0) if written_form else 0
-        bonus = max(bonus_reading, bonus_written)
-
-        priority += bonus
-        priority -= len(form.process)
-        return priority

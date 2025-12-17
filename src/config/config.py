@@ -35,26 +35,25 @@ class Config:
         defaults = {
             'Settings': {
                 'hotkey': 'shift',
-                'scan_region': 'region',
+                'scan_region': '0',
                 'max_lookup_length': '25',
                 'quality_mode': 'balanced',
                 'ocr_provider': 'Google Lens',
-                'auto_scan_mode': 'false',
+                'auto_scan_mode': 'true',
                 'auto_scan_mode_lookups_without_hotkey': 'true',
-                'auto_scan_interval_seconds': '0.0',
-                'magpie_compatibility': 'false',
-                'extra_dictionaries_dir': 'user_dictionaries'
+                'auto_scan_interval_seconds': '1.0',
+                'magpie_compatibility': 'false'
             },
             'Theme': {
                 'theme_name': 'Nazeka',
                 'font_family': 'Noto Sans JP',
                 'font_size_definitions': '14',
                 'font_size_header': '18',
-                'compact_mode': 'true',
+                'compact_mode': 'false',
                 'show_deconjugation': 'false',
                 'show_pos': 'false',
                 'show_tags': 'false',
-                'show_frequency': 'false',
+                'show_frequency': 'true',
                 'show_pitch_accent': 'true',
                 'color_background': '#2E2E2E',
                 'color_foreground': '#F0F0F0',
@@ -67,24 +66,25 @@ class Config:
                 'popup_position_mode': 'flip_vertically',
                 'max_width': '500',
                 'max_height': '400',
-                'show_keyboard_shortcuts': 'true',
-                'prevent_background_scroll': 'true',
-                'single_entry_mode': 'false'
+                'show_keyboard_shortcuts': 'false',
+                'prevent_background_scroll': 'false',
+                'single_entry_mode': 'true'
             },
             'Anki': {
                 'deck_name': 'Default',
                 'model_name': 'Meikipop Card',
                 'url': 'http://127.0.0.1:8765',
-                'show_hover_status': 'false',
+                'show_hover_status': 'true',
                 'add_meikipop_tag': 'true',
                 'add_document_title_tag': 'true',
-                'enable_screenshot': 'true',
+                'enable_screenshot': 'false',
                 'field_map': '{}',
                 'duplicate_check_fields': 'Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary',
-                'sentence_truncation_delimiters': '。'
+                'sentence_truncation_delimiters': '。,！,？',
+                'sentence_truncation_delimiters_remove': '「,」'
             },
             'Yomitan': {
-                'enabled': 'false',
+                'enabled': 'true',
                 'api_url': 'http://127.0.0.1:19633'
             },
             'Shortcuts': {
@@ -118,7 +118,7 @@ class Config:
                                                                        'auto_scan_mode_lookups_without_hotkey')
         self.auto_scan_interval_seconds = config.getfloat('Settings', 'auto_scan_interval_seconds')
         self.magpie_compatibility = config.getboolean('Settings', 'magpie_compatibility')
-        self.extra_dictionaries_dir = config.get('Settings', 'extra_dictionaries_dir', fallback='user_dictionaries')
+
         self.theme_name = config.get('Theme', 'theme_name')
         self.font_family = config.get('Theme', 'font_family')
         self.font_size_definitions = config.getint('Theme', 'font_size_definitions')
@@ -166,6 +166,10 @@ class Config:
         trunc_delims_str = config.get('Anki', 'sentence_truncation_delimiters', fallback='。')
         self.anki_sentence_delimiters = [d.strip() for d in trunc_delims_str.split(',') if d.strip()]
 
+        # Delimiters that should be REMOVED from the result string when truncating
+        trunc_delims_rem_str = config.get('Anki', 'sentence_truncation_delimiters_remove', fallback='')
+        self.anki_sentence_delimiters_remove = [d.strip('\'"') for d in trunc_delims_rem_str.split(',') if d.strip()]
+
         self.yomitan_enabled = config.getboolean('Yomitan', 'enabled', fallback=False)
         self.yomitan_api_url = config.get('Yomitan', 'api_url', fallback='http://127.0.0.1:19633')
         
@@ -189,7 +193,7 @@ class Config:
             'auto_scan_mode': str(self.auto_scan_mode).lower(),
             'auto_scan_mode_lookups_without_hotkey': str(self.auto_scan_mode_lookups_without_hotkey).lower(),
             'auto_scan_interval_seconds': str(self.auto_scan_interval_seconds),
-            'extra_dictionaries_dir': self.extra_dictionaries_dir,
+
             'magpie_compatibility': str(self.magpie_compatibility).lower()
         }
         config['Theme'] = {
@@ -227,7 +231,8 @@ class Config:
             'enable_screenshot': str(self.anki_enable_screenshot).lower(),
             'field_map': json.dumps(self.anki_field_map),
             'duplicate_check_fields': ','.join(self.anki_duplicate_check_fields),
-            'sentence_truncation_delimiters': ','.join(self.anki_sentence_delimiters)
+            'sentence_truncation_delimiters': ','.join(self.anki_sentence_delimiters),
+            'sentence_truncation_delimiters_remove': ','.join(self.anki_sentence_delimiters_remove)
         }
         config['Yomitan'] = {
             'enabled': str(self.yomitan_enabled).lower(),

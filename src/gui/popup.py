@@ -1051,51 +1051,66 @@ class Popup(QWidget):
                 cloze_suffix = sentence_clean[idx + len(ocr_term):] # Resume after the OCR version in the sentence
                 
                 # Dynamic Truncation based on configurable delimiters
-                delims = config.anki_sentence_delimiters # e.g. ['。', '!', '?']
+                delims_keep = config.anki_sentence_delimiters # e.g. ['。', '!', '?']
+                delims_remove = config.anki_sentence_delimiters_remove # e.g. ['\n']
                 
-                if delims:
+                # We combine both for prefix truncation (always remove precedent)
+                # But separate for suffix truncation (keep vs remove)
+                
+                if delims_keep or delims_remove:
                     import re # Fix for NameError: free variable 're'
-                    # Escape chars for regex (e.g. '?')
-                    safe_delims = [re.escape(d) for d in delims]
                     
-                    # Pattern to match ANY delimiter sequence (greedily 1 or more)
-                    # Use non-capturing group (?:...) and + quantifier
-                    # e.g. (?:。|!|\?)+
-                    delim_pattern = f"(?:{'|'.join(safe_delims)})+"
+                    # Construct regex pattern with named groups for Suffix logic
+                    # Group KEEP: (?:...)+
+                    # Group REMOVE: (?:...)+
                     
-                    # Truncate Prefix (Start AFTER the last delimiter)
-                    # We want to find the last occurrence of any delimiter in prefix
-                    # We can use rfind if it was one char, but for multiple we need regex search.
-                    # Or brute force: find max index of all delimiters?
-                    last_delim_idx = -1
-                    for match in re.finditer(delim_pattern, cloze_prefix):
-                        if match.start() > last_delim_idx:
-                            last_delim_idx = match.start()
+                    patterns = []
+                    if delims_keep:
+                         safe_keep = [re.escape(d) for d in delims_keep]
+                         patterns.append(f"(?P<KEEP>(?:{'|'.join(safe_keep)})+)")
                     
-                    if last_delim_idx != -1:
-                         # Cut everything up to and including the delimiter
-                         # Use match.end() logic conceptually, but for single char delimiter end() is start()+1
-                         # If we assume delimiters are 1 char? They might not be.
-                         # re.finditer gives match objects.
-                         # Let's verify 'last_delim_idx' logic.
-                         # To get the END of the match:
-                         
-                         end_of_last_match = -1
-                         for match in re.finditer(delim_pattern, cloze_prefix):
-                             if match.end() > end_of_last_match:
-                                 end_of_last_match = match.end()
-                                 
-                         if end_of_last_match != -1:
-                             cloze_prefix = cloze_prefix[end_of_last_match:]
+                    if delims_remove:
+                         # Handle typical escape sequences if they came from config plain text
+                         # e.g. user typed "\n" in config -> it's literal backslash n.
+                         # We should interpret standard escapes? 
+                         # For safety, let's treat config strings as literal unless valid escape char?
+                         # Usually configparser reads raw. '\n' might be read as literal backslash-n.
+                         # Let's effectively regex escape them, users can paste literals.
+                         safe_remove = [re.escape(d) for d in delims_remove]
+                         patterns.append(f"(?P<REMOVE>(?:{'|'.join(safe_remove)})+)")
+                    
+                    full_pattern = "|".join(patterns)
+                    
+                    # PREFIX TRUNCATION
+                    # -----------------
+                    # Prefix should be cut AFTER the last delimiter of ANY type.
+                    # We just need to find the last match in the prefix string.
+                    
+                    last_delim_end = -1
+                    for match in re.finditer(full_pattern, cloze_prefix):
+                         if match.end() > last_delim_end:
+                             last_delim_end = match.end()
+                             
+                    if last_delim_end != -1:
+                         cloze_prefix = cloze_prefix[last_delim_end:]
 
-
-                    # Truncate Suffix (End AT the first delimiter)
-                    # We want to find the FIRST occurrence of any delimiter
-                    first_delim_match = re.search(delim_pattern, cloze_suffix)
-                    if first_delim_match:
-                         # Include the delimiter in the sentence
-                         end_idx = first_delim_match.end()
-                         cloze_suffix = cloze_suffix[:end_idx]
+                    # SUFFIX TRUNCATION
+                    # -----------------
+                    # Suffix should be cut AT the first delimiter.
+                    # If it's a KEEP delimiter, we include it (end index).
+                    # If it's a REMOVE delimiter, we exclude it (start index).
+                    
+                    first_match = re.search(full_pattern, cloze_suffix)
+                    if first_match:
+                         if first_match.group("KEEP"):
+                             # Include values
+                             cloze_suffix = cloze_suffix[:first_match.end()]
+                         elif first_match.group("REMOVE"):
+                             # Exclude values
+                             cloze_suffix = cloze_suffix[:first_match.start()]
+                         else:
+                             # Should not match if regex is correct, but fallback to exclude
+                             cloze_suffix = cloze_suffix[:first_match.start()]
 
             else:
                 # Fallback if find fails (shouldn't happen if logic holds)
