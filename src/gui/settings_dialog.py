@@ -218,12 +218,6 @@ class SettingsDialog(QDialog):
             self.magpie_check.setToolTip("Enable transformations for compatibility with Magpie game scaler.")
             self.magpie_check.toggled.connect(self.preview_settings)
             self.general_layout.addRow("Magpie Compatibility:", self.magpie_check)
-        
-        self.show_console_check = QCheckBox()
-        self.show_console_check.setChecked(config.show_console_window)
-        self.show_console_check.setToolTip("Show the console window on startup. Requires restart to take effect.")
-        self.show_console_check.toggled.connect(self.preview_settings)
-        self.general_layout.addRow("Show Console Window:", self.show_console_check)
             
         self.tabs.addTab(self.general_tab, "General")
 
@@ -673,7 +667,6 @@ class SettingsDialog(QDialog):
         config.auto_scan_mode_lookups_without_hotkey = self.auto_scan_no_hotkey_check.isChecked()
         if IS_WINDOWS:
             config.magpie_compatibility = self.magpie_check.isChecked()
-        config.show_console_window = self.show_console_check.isChecked()
         config.compact_mode = self.compact_check.isChecked()
         config.show_deconjugation = self.show_deconj_check.isChecked()
         config.show_pos = self.show_pos_check.isChecked()

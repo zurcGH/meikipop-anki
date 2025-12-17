@@ -42,12 +42,6 @@ class SharedState:
         self.screen_lock = threading.RLock()
         
 def main():
-    # Hide console window on Windows if configured
-    import sys
-    if sys.platform.startswith('win') and not config.show_console_window:
-        import ctypes
-        ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
-    
     setup_logging()
     shared_state = SharedState()
 

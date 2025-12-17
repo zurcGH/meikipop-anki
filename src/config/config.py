@@ -42,8 +42,7 @@ class Config:
                 'auto_scan_mode': 'true',
                 'auto_scan_mode_lookups_without_hotkey': 'true',
                 'auto_scan_interval_seconds': '1.0',
-                'magpie_compatibility': 'false',
-                'show_console_window': 'true'
+                'magpie_compatibility': 'false'
             },
             'Theme': {
                 'theme_name': 'Nazeka',
@@ -117,7 +116,6 @@ class Config:
                                                                        'auto_scan_mode_lookups_without_hotkey')
         self.auto_scan_interval_seconds = config.getfloat('Settings', 'auto_scan_interval_seconds')
         self.magpie_compatibility = config.getboolean('Settings', 'magpie_compatibility')
-        self.show_console_window = config.getboolean('Settings', 'show_console_window', fallback=True)
 
         self.theme_name = config.get('Theme', 'theme_name')
         self.font_family = config.get('Theme', 'font_family')
@@ -191,8 +189,8 @@ class Config:
             'auto_scan_mode': str(self.auto_scan_mode).lower(),
             'auto_scan_mode_lookups_without_hotkey': str(self.auto_scan_mode_lookups_without_hotkey).lower(),
             'auto_scan_interval_seconds': str(self.auto_scan_interval_seconds),
-            'magpie_compatibility': str(self.magpie_compatibility).lower(),
-            'show_console_window': str(self.show_console_window).lower()
+
+            'magpie_compatibility': str(self.magpie_compatibility).lower()
         }
         config['Theme'] = {
             'theme_name': self.theme_name,
