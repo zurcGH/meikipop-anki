@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/580f079e-a515-41cf-9852-d1865368fece
 ## New Features
 
 - Added anki card creation, it works like yomitan (mostly)
-- Uses yomitan-api to get your dictionaries, no need to import them
+- Uses yomitan-api to automatically get your dictionaries, works with bilingual and monolingual (the ones I tried at least)
 - Added support for frequency dictionaries
 - Added support for pitch accent dictionaries
 - Most features are toggleable, you can have a normal meikipop popup with just anki card creation
