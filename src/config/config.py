@@ -38,7 +38,7 @@ class Config:
                 'scan_region': '0',
                 'max_lookup_length': '25',
                 'quality_mode': 'balanced',
-                'ocr_provider': 'meikiocr (local)',
+                'ocr_provider': 'Google Lens',
                 'auto_scan_mode': 'true',
                 'auto_scan_mode_lookups_without_hotkey': 'true',
                 'auto_scan_interval_seconds': '1.0',
