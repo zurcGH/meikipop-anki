@@ -318,6 +318,7 @@ class SettingsDialog(QDialog):
         
         self.compact_check = QCheckBox()
         self.compact_check.setChecked(config.compact_mode)
+        self.compact_check.setToolTip("Removes line breaks between definitions.")
         self.compact_check.toggled.connect(self.preview_settings)
         self.popup_layout.addRow("  Compact Mode:", self.compact_check)
         
@@ -343,7 +344,6 @@ class SettingsDialog(QDialog):
         
         self.show_pitch_accent_check = QCheckBox()
         self.show_pitch_accent_check.setChecked(config.show_pitch_accent)
-        self.show_pitch_accent_check.setToolTip("Show pitch accent information in the popup header.")
         self.show_pitch_accent_check.toggled.connect(self.preview_settings)
         self.popup_layout.addRow("  Show Pitch Accent:", self.show_pitch_accent_check)
 
