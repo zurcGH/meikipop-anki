@@ -1,6 +1,6 @@
-# meikipop - universal japanese ocr popup dictionary
+# AI SLOP FORK OF MEIKIPOP WITH ANKI/YOMITAN INTEGRATION
 
-Instantly look up Japanese words anywhere on your screen. Meikipop uses OCR to read text from websites, games, manga scans, or even hard-coded video subtitles.
+This is an ai slop vibecoded fork of meikipop with anki integration and other yomitan-like features.
 
 ## Demo
 
@@ -11,54 +11,25 @@ This is a friendly fork of the original project at https://github.com/rtr46/meik
 
 ## What I changed
 
-- Built-in Anki card creation with region crop and context sentence `Alt+A`.
-- DeepL jump for quick translation checks `Alt+D`.
-- One-tap copy of the recognized text `Alt+C`.
-- Duplicate guard: we skip adding a card if the word already exists in the chosen deck/model and show a short popup message.
-- Cropping (images for anki) has been made possible.
-- Audio works now for Anki Deck (Automated from languagepod101.com)
-
-## Features from original repository by rtr46
-
-- works everywhere: if you can see it on your screen, you can look it up. no more limitations of browser extensions, hooks or application-specific tools.
-- ocr-powered: reads japanese text directly from images, making it perfect for games, comics, and videos.
-- blazingly fast: the dictionary is pre-processed into a highly optimized format for instant lookups. the ui is designed to be lightweight and responsive.
-- simple & intuitive: just point your mouse and press a hotkey. that's it.
-- highly customizable: change the hotkey, theme, colors, and layout to create your perfect reading experience.
-- region or fullscreen: scan your entire screen or select a specific region (like a game window or manga page) to improve performance.
-- pluggable ocr backend: comes with a great default ocr, but allows users to integrate owocr or their own ocr engines.
+- Added anki card creation, it works like yomitan (mostly)
+- Uses yomitan-api to get your dictionaries, no need to import them
+- Added support for frequency dictionaries
+- Added support for pitch accent dictionaries
+- Most features are toggleable, you can have a normal meikipop popup with just anki card creation
 
 ## Installation
 
-Run from source:
-
 1. Install Python 3.10+.
-2. Clone this fork: `git clone https://github.com/pnotisdev/meikipop.git`.
-3. Install dependencies: `pip install -r requirements.txt`.
-4. Setup Yomitan API: Run `install_yomitan_api.bat` (Windows) or `python scripts/setup_yomitan_api.py`. Follow the prompts to register with your browser.
-5. Run: `meikipop.run.bat` (Windows) or `python -m src.main`.
+2. Clone this fork: `git clone https://github.com/zurcGH/meikipop-anki.git`.
+3. Install dependencies: Run `meikipop.install.bat` or `pip install -r requirements.txt`.
+4. Setup Yomitan API: Run `install_yomitan_api.bat` or `python scripts/setup_yomitan_api.py`. If you use Firefox or built Yomitan from source, you need to find your extension ID, you can find how to get it here (https://github.com/yomidevs/yomitan-api).
+5. Run: `meikipop.run.bat` or `python -m src.main`.
+6. Optional: `meikipop.build.bat` to build an exe file, after that you can delete everything except yomitan-api (stored in src).
 
 ## How to use
 
 1. Run the app.
-2. Select a scan region (first run).
-3. Hold **Shift** and hover over Japanese text to see the popup.
-4. Shortcuts:
-   - `Alt+A`: region-select screenshot, then add to Anki. Needs [AnkiConnect](https://ankiweb.net/shared/info/2055492159).
-   - `Alt+C`: copy recognized text.
-   - `Alt+D`: open the current context in DeepL.
-5. Right-click the tray icon for settings.
-
-## Anki setup
-
-1. Install the **AnkiConnect** add-on in Anki.
-2. Keep Anki running.
-3. Meikipop will auto-create the "Meikipop Card" model on first use.
-4. Customize deck/model in `config.ini` if you like.
-
-## Configuration
-
-Settings live in `config.ini`. Right-click the tray icon to open the settings GUI.
+2. Right-click the tray icon to change the settings.
 
 ## License
 
