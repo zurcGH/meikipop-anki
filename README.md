@@ -4,18 +4,21 @@ This is an ai slop vibecoded fork of meikipop with anki integration and other yo
 
 ## Demo
 
-https://github.com/user-attachments/assets/c1f60509-afc6-4c06-95f9-7498d35a3127
-## About this fork
+https://github.com/user-attachments/assets/580f079e-a515-41cf-9852-d1865368fece
 
-This is a friendly fork of the original project at https://github.com/rtr46/meikipop. Our fork focuses on Anki-first quality-of-life tweaks.
-
-## What I changed
+## New Features
 
 - Added anki card creation, it works like yomitan (mostly)
 - Uses yomitan-api to get your dictionaries, no need to import them
 - Added support for frequency dictionaries
 - Added support for pitch accent dictionaries
 - Most features are toggleable, you can have a normal meikipop popup with just anki card creation
+
+## New Settings
+
+<img width="1248" height="967" alt="meikipop-anki" src="https://github.com/user-attachments/assets/58395065-480d-46b9-affd-6d2506ef72cf" />
+
+
 
 ## Installation
 
@@ -30,6 +33,11 @@ This is a friendly fork of the original project at https://github.com/rtr46/meik
 
 1. Run the app.
 2. Right-click the tray icon to change the settings.
+
+## Acknowledgements
+
+- This is a fork of rtr46's [meikipop](https://github.com/rtr46/meikipop)
+- Used code from pnotisdev's [fork](https://github.com/pnotisdev/meikipop) and Kellenok's [fork](https://github.com/Kellenok/meikipop/tree/feature/yomitan-integration)
 
 ## License
 
