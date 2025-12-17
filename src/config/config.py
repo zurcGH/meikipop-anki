@@ -80,7 +80,7 @@ class Config:
                 'enable_screenshot': 'false',
                 'field_map': '{}',
                 'duplicate_check_fields': 'Front,Word,Expression,Vocab,Kanji,Reading,Furigana,Writing,Term,Vocabulary',
-                'sentence_truncation_delimiters': '。,！,？',
+                'sentence_truncation_delimiters': '。,！,？,（,）',
                 'sentence_truncation_delimiters_remove': '「,」'
             },
             'Yomitan': {
