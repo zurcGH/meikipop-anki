@@ -6,8 +6,8 @@ import json
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "meikipop"
-APP_VERSION = "v.1.5.4"
+APP_NAME = "meikipop-anki"
+APP_VERSION = "v.1.5.6"
 MAX_DICT_ENTRIES = 10
 IS_LINUX = sys.platform.startswith('linux')
 IS_WINDOWS = sys.platform.startswith('win')
@@ -38,7 +38,7 @@ class Config:
                 'scan_region': '0',
                 'max_lookup_length': '25',
                 'quality_mode': 'balanced',
-                'ocr_provider': 'Google Lens',
+                'ocr_provider': 'meikiocr (local)',
                 'auto_scan_mode': 'true',
                 'auto_scan_mode_lookups_without_hotkey': 'true',
                 'auto_scan_interval_seconds': '1.0',

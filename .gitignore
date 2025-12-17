@@ -19,3 +19,6 @@ build/
 # Local project/user files
 data/
 config.ini
+
+# Yomitan API
+src/yomitan-api/

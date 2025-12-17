@@ -35,7 +35,7 @@ Run from source:
 1. Install Python 3.10+.
 2. Clone this fork: `git clone https://github.com/pnotisdev/meikipop.git`.
 3. Install dependencies: `pip install -r requirements.txt`.
-4. Build dictionary: `scripts/build_dictionary.bat` (Windows) or `python -m scripts.build_dictionary`.
+4. Setup Yomitan API: Run `install_yomitan_api.bat` (Windows) or `python scripts/setup_yomitan_api.py`. Follow the prompts to register with your browser.
 5. Run: `meikipop.run.bat` (Windows) or `python -m src.main`.
 
 ## How to use
