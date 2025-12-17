@@ -15,30 +15,26 @@ from src.ocr.ocr import OcrProcessor
 
 AVAILABLE_SOURCES = [
     "",
+    "{audio}",
+    "{cloze-body}",
+    "{cloze-prefix}",
+    "{cloze-suffix}",
+    "{document-title}",
     "{expression}",
-    "{reading}",
+    "{frequencies}",
+    "{frequency-average-rank}",
+    "{frequency-harmonic-rank}",
     "{furigana-plain}",
     "{glossary}",
     "{glossary-brief}",
-    "{meaning}",
-    "{audio}",
+    "{glossary-first}",
+    "{glossary-1st-dict}",
     "{picture}",
-    "{sentence}",
-    "{sentence-translation}",
-    "{cloze-prefix}",
-    "{cloze-body}",
-    "{cloze-suffix}",
-    "{deconjugation}",
-    "{pitch-accent-positions}",
     "{pitch-accent-graphs}",
-    "{frequencies}",
-    "{frequency-harmonic-rank}",
-    "{frequency-average-rank}",
-    "{part-of-speech}",
-    "{tags}",
-    "{mining-date}",
-    "{popup-selection-text}",
-    "{document-title}"
+    "{pitch-accent-positions}",
+    "{reading}",
+    "{sentence}",
+    "{tags}"
 ]
 
 THEMES = {
@@ -222,6 +218,12 @@ class SettingsDialog(QDialog):
             self.magpie_check.setToolTip("Enable transformations for compatibility with Magpie game scaler.")
             self.magpie_check.toggled.connect(self.preview_settings)
             self.general_layout.addRow("Magpie Compatibility:", self.magpie_check)
+        
+        self.show_console_check = QCheckBox()
+        self.show_console_check.setChecked(config.show_console_window)
+        self.show_console_check.setToolTip("Show the console window on startup. Requires restart to take effect.")
+        self.show_console_check.toggled.connect(self.preview_settings)
+        self.general_layout.addRow("Show Console Window:", self.show_console_check)
             
         self.tabs.addTab(self.general_tab, "General")
 
@@ -245,9 +247,7 @@ class SettingsDialog(QDialog):
             self.shortcut_widgets[config_key] = shortcut_edit
 
         add_shortcut_row("Add to Anki:", "shortcut_add_to_anki", "Alt+A")
-        add_shortcut_row("Copy Text:", "shortcut_copy_text", "Alt+C")
-        add_shortcut_row("Open Jisho:", "shortcut_open_jisho", "Alt+J")
-        add_shortcut_row("Open DeepL:", "shortcut_open_deepl", "Alt+D")
+        add_shortcut_row("Copy Sentence:", "shortcut_copy_text", "Alt+C")
 
         self.tabs.addTab(self.shortcuts_tab, "Shortcuts")
 
@@ -673,6 +673,7 @@ class SettingsDialog(QDialog):
         config.auto_scan_mode_lookups_without_hotkey = self.auto_scan_no_hotkey_check.isChecked()
         if IS_WINDOWS:
             config.magpie_compatibility = self.magpie_check.isChecked()
+        config.show_console_window = self.show_console_check.isChecked()
         config.compact_mode = self.compact_check.isChecked()
         config.show_deconjugation = self.show_deconj_check.isChecked()
         config.show_pos = self.show_pos_check.isChecked()

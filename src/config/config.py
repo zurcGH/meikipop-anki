@@ -42,7 +42,8 @@ class Config:
                 'auto_scan_mode': 'true',
                 'auto_scan_mode_lookups_without_hotkey': 'true',
                 'auto_scan_interval_seconds': '1.0',
-                'magpie_compatibility': 'false'
+                'magpie_compatibility': 'false',
+                'show_console_window': 'true'
             },
             'Theme': {
                 'theme_name': 'Nazeka',
@@ -72,7 +73,7 @@ class Config:
             },
             'Anki': {
                 'deck_name': 'Default',
-                'model_name': 'Meikipop Card',
+                'model_name': 'Basic',
                 'url': 'http://127.0.0.1:8765',
                 'show_hover_status': 'true',
                 'add_meikipop_tag': 'true',
@@ -89,9 +90,7 @@ class Config:
             },
             'Shortcuts': {
                 'add_to_anki': 'Alt+A',
-                'copy_text': 'Alt+C',
-                'open_jisho': 'Alt+J',
-                'open_deepl': 'Alt+D'
+                'copy_text': 'Alt+C'
             }
         }
         config.read_dict(defaults)
@@ -118,6 +117,7 @@ class Config:
                                                                        'auto_scan_mode_lookups_without_hotkey')
         self.auto_scan_interval_seconds = config.getfloat('Settings', 'auto_scan_interval_seconds')
         self.magpie_compatibility = config.getboolean('Settings', 'magpie_compatibility')
+        self.show_console_window = config.getboolean('Settings', 'show_console_window', fallback=True)
 
         self.theme_name = config.get('Theme', 'theme_name')
         self.font_family = config.get('Theme', 'font_family')
@@ -175,8 +175,6 @@ class Config:
         
         self.shortcut_add_to_anki = config.get('Shortcuts', 'add_to_anki', fallback='Alt+A')
         self.shortcut_copy_text = config.get('Shortcuts', 'copy_text', fallback='Alt+C')
-        self.shortcut_open_jisho = config.get('Shortcuts', 'open_jisho', fallback='Alt+J')
-        self.shortcut_open_deepl = config.get('Shortcuts', 'open_deepl', fallback='Alt+D')
 
         self.is_enabled = True
 
@@ -193,8 +191,8 @@ class Config:
             'auto_scan_mode': str(self.auto_scan_mode).lower(),
             'auto_scan_mode_lookups_without_hotkey': str(self.auto_scan_mode_lookups_without_hotkey).lower(),
             'auto_scan_interval_seconds': str(self.auto_scan_interval_seconds),
-
-            'magpie_compatibility': str(self.magpie_compatibility).lower()
+            'magpie_compatibility': str(self.magpie_compatibility).lower(),
+            'show_console_window': str(self.show_console_window).lower()
         }
         config['Theme'] = {
             'theme_name': self.theme_name,
@@ -240,9 +238,7 @@ class Config:
         }
         config['Shortcuts'] = {
             'add_to_anki': self.shortcut_add_to_anki,
-            'copy_text': self.shortcut_copy_text,
-            'open_jisho': self.shortcut_open_jisho,
-            'open_deepl': self.shortcut_open_deepl
+            'copy_text': self.shortcut_copy_text
         }
         with open('config.ini', 'w', encoding='utf-8') as configfile:
             config.write(configfile)

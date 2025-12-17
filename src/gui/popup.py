@@ -199,8 +199,6 @@ class Popup(QWidget):
         
         self.anki_shortcut_was_pressed = False
         self.copy_shortcut_was_pressed = False
-        self.deepl_shortcut_was_pressed = False
-        self.jisho_shortcut_was_pressed = False
         self.last_manual_crop_rect = None  # remember last user crop so Alt+A can reuse it
         self._anki_presence_status = None  # None=unknown, True=in Anki, False=not in Anki
 
@@ -219,6 +217,7 @@ class Popup(QWidget):
         self.probe_label = QLabel()
         self.probe_label.setWordWrap(True)
         self.probe_label.setTextFormat(Qt.TextFormat.RichText)
+        self.probe_label.setStyleSheet(f"font-family: \"{config.font_family}\";")
 
         self.is_calibrated = False
         self.header_chars_per_line = 50
@@ -290,9 +289,7 @@ class Popup(QWidget):
             buttons_html = (
                 '<div style="text-align: center;">'
                 '<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - Alt+A]</a> &nbsp; '
-                '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a> &nbsp; '
-                '<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - Alt+J]</a> &nbsp; '
-                '<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - Alt+D]</a>'
+                '<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - Alt+C]</a>'
                 '</div>'
             )
             self.footer_label.setText(buttons_html)
@@ -404,10 +401,6 @@ class Popup(QWidget):
             self.add_to_anki(manual_crop=True)
         elif url == "copy":
             self.copy_to_clipboard()
-        elif url == "jisho":
-            self.open_jisho()
-        elif url == "deepl":
-            self.open_deepl()
 
     def wheelEvent(self, event):
         """
@@ -635,42 +628,7 @@ class Popup(QWidget):
                 self.display_label.setText(full_html)
                 self.display_label.repaint()
 
-    def open_jisho(self):
-        latest_data, latest_context = self.get_latest_data()
-        term = None
 
-        if latest_data:
-            entry = latest_data[0]
-            term = (entry.written_form or entry.reading or "").strip()
-
-        if not term and latest_context:
-            term = (latest_context.get("context_text", "") or "").strip()
-
-        if not term:
-            logger.debug("Jisho lookup skipped: no term available")
-            return
-
-        import webbrowser
-        import urllib.parse
-
-        encoded_term = urllib.parse.quote(term)
-        url = f"https://jisho.org/search/{encoded_term}"
-        webbrowser.open(url)
-
-    def open_deepl(self):
-        if not self._latest_context:
-            return
-        
-        import webbrowser
-        import urllib.parse
-        
-        text = self._latest_context.get("context_text", "")
-        if not text:
-            return
-            
-        encoded_text = urllib.parse.quote(text)
-        url = f"https://www.deepl.com/translator#ja/en/{encoded_text}"
-        webbrowser.open(url)
 
     def _add_to_anki_thread(self, manual_crop_rect=None, context=None, entries=None):
         from src.dictionary.anki_client import AnkiClient
@@ -698,9 +656,23 @@ class Popup(QWidget):
         word = entry.written_form or ""
         reading = entry.reading or ""
         meanings = []
+        import re
+        filter_pattern = re.compile(r'^\s*(?:\d+|[①-⑳])')
+
         for sense in entry.senses:
-            meanings.append("; ".join(sense.get('glosses', [])))
-        meaning_str = "<br>".join(meanings)
+            original_glosses = sense.get('glosses', [])
+            filtered_glosses = [g for g in original_glosses if filter_pattern.match(g)]
+            
+            if filtered_glosses:
+                final_glosses = filtered_glosses
+                # Validated: Use <div> blocks to enforce line breaks in Anki fields
+                glosses_str = ''.join(f'<div>{g.replace(chr(10), "<br>")}</div>' for g in final_glosses)
+            else:
+                final_glosses = original_glosses
+                # Fallback: Join with <br> for non-numbered, but still respect newlines
+                glosses_str = '<br>'.join(g.replace('\n', '<br>') for g in final_glosses)
+            
+            meanings.append(glosses_str)
         
         sentence = context.get("context_text", "") or ""
         safe_word = word or reading or sentence
@@ -938,20 +910,70 @@ class Popup(QWidget):
                 pos_str = f"<i>({', '.join(parts)})</i> "
             
             # Build glosses - only use ul/li for multiple definitions
+            # Build glosses - only use ul/li for multiple definitions
             if len(clean_glosses) > 1:
-                li_items = "".join(f"<li>{g}</li>" for g in clean_glosses)
+                # Replace newlines in each gloss item
+                li_items = "".join(f"<li>{g.replace(chr(10), '<br>')}</li>" for g in clean_glosses)
                 glossary_html_parts.append(f'<li data-dictionary="{source}">{pos_str}<ul>{li_items}</ul></li>')
             else:
-                # Single gloss - no ul wrapper
-                glossary_html_parts.append(f'<li data-dictionary="{source}">{pos_str}{clean_glosses[0]}</li>')
+                # Single gloss - no ul wrapper, but replace newlines
+                single_gloss = clean_glosses[0].replace(chr(10), '<br>')
+                glossary_html_parts.append(f'<li data-dictionary="{source}">{pos_str}{single_gloss}</li>')
             
             # First sense for brief
             if not glossary_brief:
-                glossary_brief = "; ".join(clean_glosses)
+                # Replace newlines in brief too
+                glossary_brief = "; ".join(g.replace(chr(10), '<br>') for g in clean_glosses)
         
         glossary_full = ""
+        glossary_first = ""
+        glossary_1st_dict = ""
         if glossary_html_parts:
             glossary_full = f'<div style="text-align: left;" class="yomitan-glossary"><ol>{"".join(glossary_html_parts)}</ol></div>'
+            # Glossary First: Only the first sense
+            glossary_first = f'<div style="text-align: left;" class="yomitan-glossary"><ol>{glossary_html_parts[0]}</ol></div>'
+            
+            # Glossary 1st Dict: All senses from the first dictionary
+            # Find the first dictionary source from the senses
+            first_dict_source = None
+            for sense in entry.senses:
+                gs = sense.get('glosses', [])
+                clean_glosses = [g for g in gs if not g.startswith("PITCH:")]
+                if clean_glosses:
+                    first_dict_source = sense.get('source', '')
+                    break
+            
+            if first_dict_source is not None:
+                # Collect all senses from that dictionary
+                first_dict_parts = []
+                for sense in entry.senses:
+                    gs = sense.get('glosses', [])
+                    clean_glosses = [g for g in gs if not g.startswith("PITCH:")]
+                    if not clean_glosses:
+                        continue
+                    source = sense.get('source', '')
+                    if source != first_dict_source:
+                        continue
+                    
+                    pos_list = sense.get('pos', [])
+                    pos_str = ""
+                    if pos_list or source:
+                        parts = [p for p in pos_list if p]
+                        end_tags = {'hon', 'uk', 'hum', 'pol'}
+                        parts.sort(key=lambda x: 1 if x in end_tags else 0)
+                        if source:
+                            parts.append(source)
+                        pos_str = f"<i>({', '.join(parts)})</i> "
+                    
+                    if len(clean_glosses) > 1:
+                        li_items = "".join(f"<li>{g.replace(chr(10), '<br>')}</li>" for g in clean_glosses)
+                        first_dict_parts.append(f'<li data-dictionary="{source}">{pos_str}<ul>{li_items}</ul></li>')
+                    else:
+                        single_gloss = clean_glosses[0].replace(chr(10), '<br>')
+                        first_dict_parts.append(f'<li data-dictionary="{source}">{pos_str}{single_gloss}</li>')
+                
+                if first_dict_parts:
+                    glossary_1st_dict = f'<div style="text-align: left;" class="yomitan-glossary"><ol>{"".join(first_dict_parts)}</ol></div>'
         
         # Pitch Accent
         pitch_positions = []
@@ -1142,22 +1164,18 @@ class Popup(QWidget):
             # Average
             freq_average_rank = str(int(sum(freq_values) / len(freq_values)))
         
-        # Popup Selection Text is just the highlighted/looked-up word
-        popup_selection_text = word or reading or ""
-        
         data_sources = {
             "Expression": word,
             "Reading": reading,
             "Furigana Plain": furigana_plain,
             "Glossary": glossary_full,
+            "Glossary First": glossary_first,
+            "Glossary 1st Dict": glossary_1st_dict,
             "Glossary Brief": glossary_brief,
-            "Meaning": meaning_str,
             "Sentence": (cloze_prefix + cloze_body + cloze_suffix) if (cloze_body and idx != -1) else sentence_clean,
-            "Sentence Translation": "", # Todo: DeepL Integration?
             "Cloze Prefix": cloze_prefix,
             "Cloze Body": cloze_body,
             "Cloze Suffix": cloze_suffix,
-            "Deconjugation": " < ".join(entry.deconjugation_process) if entry.deconjugation_process else "",
             "Pitch Accent Positions": ", ".join(pitch_positions),
             "Pitch Accent Graphs": "".join(pitch_graphs_html),
             "Frequencies": (lambda tags: 
@@ -1167,12 +1185,9 @@ class Popup(QWidget):
             )(entry.frequency_tags) if entry.frequency_tags else "",
             "Frequency Harmonic Rank": freq_harmonic_rank,
             "Frequency Average Rank": freq_average_rank,
-            "Part of Speech": ", ".join(entry.tags),
             "Tags": self._build_anki_tags(context.get("document_title", "")),
-            "Mining Date": datetime.datetime.now().strftime("%Y-%m-%d"),
             "Audio": "",
             "Picture": "",
-            "Popup Selection Text": popup_selection_text,
             "Document Title": context.get("document_title", "")
         }
 
@@ -1513,16 +1528,6 @@ class Popup(QWidget):
                     self.copy_to_clipboard()
                 self.copy_shortcut_was_pressed = copy_pressed
 
-                jisho_pressed = self.input_loop.is_key_pressed(config.shortcut_open_jisho)
-                if jisho_pressed and not self.jisho_shortcut_was_pressed:
-                    self.open_jisho()
-                self.jisho_shortcut_was_pressed = jisho_pressed
-
-                deepl_pressed = self.input_loop.is_key_pressed(config.shortcut_open_deepl)
-                if deepl_pressed and not self.deepl_shortcut_was_pressed:
-                    self.open_deepl()
-                self.deepl_shortcut_was_pressed = deepl_pressed
-
 
                 
                 # Handle scrolling (manual input hook)
@@ -1753,7 +1758,24 @@ class Popup(QWidget):
                     def_text_parts_html.append(source_header_html)
                 
                 for idx, sense in enumerate(group_list):
-                    glosses_str = '; '.join(sense.get('glosses', []))
+                    original_glosses = sense.get('glosses', [])
+                    
+                    # Request: only show definitions next to numbers (1, 2, 3...) or circled numbers (①...)
+                    # Heuristic: if ANY gloss in this sense matches the pattern, we filter to show ONLY matching ones.
+                    # If NO glosses match (e.g. unnumbered dictionary), we show all (fallback).
+                    # Pattern matches start of string: optional whitespace, then (digits OR circled numbers)
+                    filter_pattern = re.compile(r'^\s*(?:\d+|[①-⑳])')
+                    
+                    filtered_glosses = [g for g in original_glosses if filter_pattern.match(g)]
+                    
+                    if filtered_glosses:
+                        final_glosses = filtered_glosses
+                        # If we have numbered definitions, show them on separate lines
+                        glosses_str = '<br>'.join(g.replace('\n', '<br>') for g in final_glosses)
+                    else:
+                        final_glosses = original_glosses
+                        # Standard joining for synonyms, but respect explicit newlines in text
+                        glosses_str = '; '.join(g.replace('\n', '<br>') for g in final_glosses)
                     pos_list = sense.get('pos', [])
                     sense_calc = f"({idx + 1})"
                     sense_html = f"<b>({idx + 1})</b> "
@@ -1955,6 +1977,10 @@ class Popup(QWidget):
         logger.debug("Popup: Re-applying settings and triggering font recalibration.")
         self._apply_frame_stylesheet()
         self._apply_scrollbar_theme()
+        
+        # Update probe label font
+        self.probe_label.setStyleSheet(f"font-family: \"{config.font_family}\";")
+
         # By setting is_calibrated to False, the main loop will automatically
         # run _calibrate_empirically() again with the new font settings.
         self.is_calibrated = False
@@ -1964,9 +1990,7 @@ class Popup(QWidget):
             buttons_html = (
                 '<div style="text-align: center;">'
                 f'<a href="anki" style="color: cyan; text-decoration: none;">[Add to Anki - {config.shortcut_add_to_anki}]</a> &nbsp; '
-                f'<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - {config.shortcut_copy_text}]</a> &nbsp; '
-                f'<a href="jisho" style="color: cyan; text-decoration: none;">[Jisho - {config.shortcut_open_jisho}]</a> &nbsp; '
-                f'<a href="deepl" style="color: cyan; text-decoration: none;">[DeepL - {config.shortcut_open_deepl}]</a>'
+                f'<a href="copy" style="color: cyan; text-decoration: none;">[Copy Text - {config.shortcut_copy_text}]</a>'
                 '</div>'
             )
             self.footer_label.setText(buttons_html)
