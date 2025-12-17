@@ -1,4 +1,4 @@
-# AI SLOP FORK OF MEIKIPOP WITH ANKI/YOMITAN INTEGRATION
+# AI SLOP FORK OF MEIKIPOP WITH ANKI/YOMITAN
 
 This is an ai slop vibecoded fork of meikipop with anki integration and other yomitan-like features.
 
