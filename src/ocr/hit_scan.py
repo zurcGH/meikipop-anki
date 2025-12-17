@@ -9,6 +9,9 @@ from src.ocr.interface import Paragraph
 
 logger = logging.getLogger(__name__)  # Get the logger
 
+KANJI_REGEX = re.compile(r'[\u4e00-\u9faf]')
+KANA_REGEX = re.compile(r'[\u3040-\u309f\u30a0-\u30ff]')
+
 
 class HitScanner(threading.Thread):
     def __init__(self, shared_state, input_loop, screen_manager):
@@ -139,8 +142,6 @@ class HitScanner(threading.Thread):
             # and it's kanji/kana (not a particle), include it as part of the compound
             # Common particles that separate words: の、を、に、が、は、で、と、から、まで、より、へ
             JAPANESE_PARTICLES = {"の", "を", "に", "が", "は", "で", "と", "から", "まで", "より", "へ", "も", "や", "か"}
-            KANJI_REGEX = re.compile(r'[\u4e00-\u9faf]')
-            KANA_REGEX = re.compile(r'[\u3040-\u309f\u30a0-\u30ff]')
 
             # Greedy Compound Merging
 
