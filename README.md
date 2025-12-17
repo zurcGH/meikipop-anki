@@ -29,11 +29,6 @@ https://github.com/user-attachments/assets/580f079e-a515-41cf-9852-d1865368fece
 5. Run: `meikipop.run.bat` or `python -m src.main`.
 6. Optional: `meikipop.build.bat` to build an exe file, after that you can delete everything except yomitan-api (stored in src).
 
-## How to use
-
-1. Run the app.
-2. Right-click the tray icon to change the settings.
-
 ## Acknowledgements
 
 - This is a fork of rtr46's [meikipop](https://github.com/rtr46/meikipop)
