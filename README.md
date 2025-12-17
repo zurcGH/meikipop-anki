@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/580f079e-a515-41cf-9852-d1865368fece
 1. Install Python 3.10+.
 2. Clone this fork: `git clone https://github.com/zurcGH/meikipop-anki.git`.
 3. Install dependencies: `meikipop.install.bat` or `pip install -r requirements.txt`.
-4. Setup Yomitan API: `install_yomitan_api.bat` or `python scripts/setup_yomitan_api.py`. If you use Firefox or built Yomitan from source, you need to find your extension ID, you can find how to get it [here](https://github.com/yomidevs/yomitan-api).
+4. Install Yomitan API: `install_yomitan_api.bat` or `python scripts/setup_yomitan_api.py`. If you use Firefox or built Yomitan from source, you need to find your extension ID, you can find how to get it [here](https://github.com/yomidevs/yomitan-api).
 5. Run: `meikipop.run.bat` or `python -m src.main`.
 6. Optional: `meikipop.build.bat` to build an exe file, after that you can delete everything except yomitan-api (stored in src).
 
