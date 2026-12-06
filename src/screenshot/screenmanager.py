@@ -20,7 +20,8 @@ class ScreenManager(threading.Thread):
         self.last_ocr_put_time = 0.0
         self.last_screenshot = None
         if config.scan_region == "region":
-            self.set_scan_region()
+            if not self._load_saved_region():
+                self.set_scan_region()
         else:
             try:
                 screen_idx = int(config.scan_region)
@@ -83,10 +84,23 @@ class ScreenManager(threading.Thread):
             logger.info(f"Set scan area to region {scan_rect}")
             self.monitor = {"top": scan_rect.y(), "left": scan_rect.x(), "width": scan_rect.width(),
                             "height": scan_rect.height()}
+            config.custom_region = f"{scan_rect.x()},{scan_rect.y()},{scan_rect.width()},{scan_rect.height()}"
+            config.save()
             return True
         else:
             logger.info("Region selection cancelled.")
             return False
+
+    def _load_saved_region(self):
+        try:
+            left, top, width, height = (int(v) for v in config.custom_region.split(","))
+            if width <= 0 or height <= 0:
+                return False
+        except ValueError:
+            return False
+        logger.info(f"Using saved custom region {config.custom_region}")
+        self.monitor = {"top": top, "left": left, "width": width, "height": height}
+        return True
 
     def set_scan_screen(self, screen_index):
         logger.info(f"Set scan area to screen {screen_index}")

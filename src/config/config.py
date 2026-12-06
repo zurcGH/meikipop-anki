@@ -36,6 +36,7 @@ class Config:
             'Settings': {
                 'hotkey': 'shift',
                 'scan_region': '0',
+                'custom_region': '',
                 'max_lookup_length': '25',
                 'quality_mode': 'balanced',
                 'ocr_provider': 'Google Lens',
@@ -108,6 +109,8 @@ class Config:
         # Apply settings from the config object first
         self.hotkey = config.get('Settings', 'hotkey')
         self.scan_region = config.get('Settings', 'scan_region')
+        # Saved custom region as "left,top,width,height" (empty if none saved)
+        self.custom_region = config.get('Settings', 'custom_region', fallback='')
         self.max_lookup_length = config.getint('Settings', 'max_lookup_length')
         self.quality_mode = config.get('Settings', 'quality_mode')
         self.ocr_provider = config.get('Settings', 'ocr_provider')
@@ -183,6 +186,7 @@ class Config:
         config['Settings'] = {
             'hotkey': self.hotkey,
             'scan_region': self.scan_region,
+            'custom_region': self.custom_region,
             'max_lookup_length': str(self.max_lookup_length),
             'quality_mode': self.quality_mode,
             'ocr_provider': self.ocr_provider,

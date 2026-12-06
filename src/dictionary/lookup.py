@@ -79,57 +79,16 @@ class Lookup(threading.Thread):
             self.lookup_cache.move_to_end(truncated_lookup)
             return self.lookup_cache[truncated_lookup]
         
-        found_entries = []
-        seen_keys = set()
-        
-        # Scan decreasing length
-        for i in range(len(truncated_lookup), 0, -1):
-             prefix = truncated_lookup[:i]
-             
-             entries = self.yomitan_client.lookup(prefix)
-             if entries:
-                 for entry in entries:
-                     # Deduplicate by (written_form, reading) to allow same kanji with different readings
-                     # e.g. "数" -> "kazu" and "suu" should both be shown.
-                     # "虹" -> "niji" and "niji" should be deduplicated.
-                     key = (entry.written_form, entry.reading)
-                     if key not in seen_keys:
-                         # Assign a unique ID for this session to ensure UI components don't conflict
-                         entry.id = len(found_entries) 
-                         # IMPORTANT: Set match_len so popup knows how much of the string is the "Word"
-                         if not getattr(entry, 'match_len', 0):
-                             entry.match_len = len(prefix)
-                         seen_keys.add(key)
-                         found_entries.append(entry)
-                     else:
-                        # Find existing entry and merge
-                         existing = next((e for e in found_entries if (e.written_form, e.reading) == key), None)
-                         if existing:
-                             # Merge tags
-                             existing.tags.update(entry.tags)
-                             existing.frequency_tags.update(entry.frequency_tags)
-                             
-                             # Merge Senses carefully
-                             for new_sense in entry.senses:
-                                 new_glosses = new_sense.get('glosses')
-                                 is_sense_present = False
-                                 for existing_sense in existing.senses:
-                                     if existing_sense.get('glosses') == new_glosses:
-                                         # Merge POS
-                                         existing_pos = existing_sense.get('pos', [])
-                                         new_pos = new_sense.get('pos', [])
-                                         merged_pos = sorted(list(set(existing_pos + new_pos)))
-                                         existing_sense['pos'] = merged_pos
-                                         is_sense_present = True
-                                         break
-                                 
-                                 if not is_sense_present:
-                                     existing.senses.append(new_sense)
-                 
-                 # Break early logic from original code?
-                 if found_entries and (len(truncated_lookup) - i) > 2: # Stop scanning if we are 2 chars shorter than longest match
-                     break
-        
+        # One call is enough: Yomitan's translator already tries every prefix of the text
+        # (longest first, with deinflection) and reports the matched length as
+        # originalTextLength, which YomitanClient stores in entry.match_len.
+        found_entries = self.yomitan_client.lookup(truncated_lookup) if truncated_lookup else []
+        for idx, entry in enumerate(found_entries):
+            # Unique per-session ID so UI components don't conflict
+            entry.id = idx
+            if not getattr(entry, 'match_len', 0):
+                entry.match_len = len(truncated_lookup)
+
         self.lookup_cache[truncated_lookup] = found_entries
         if len(self.lookup_cache) > self.CACHE_SIZE:
              self.lookup_cache.popitem(last=False)

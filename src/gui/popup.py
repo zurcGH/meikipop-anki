@@ -11,7 +11,7 @@ from typing import List, Optional
 
 from PyQt6.QtCore import QTimer, QPoint, QSize, Qt, pyqtSignal, QRect
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo, QPainter
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea, QProgressBar
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea, QProgressBar, QMessageBox
 
 import re
 
@@ -179,12 +179,14 @@ class SimpleLoadingBar(QWidget):
 class Popup(QWidget):
     # Signal for cross-thread Anki presence updates
     anki_presence_updated = pyqtSignal(str, bool)  # (dedup_key, is_present)
+    anki_error = pyqtSignal(str)  # message shown in an error dialog when mining fails
     
     def __init__(self, shared_state, input_loop):
         super().__init__()
         
         # Connect the signal for thread-safe UI updates
         self.anki_presence_updated.connect(self._on_anki_presence_updated)
+        self.anki_error.connect(self._show_anki_error_dialog)
         
         # Guard window for scroll isolation
         self.guard = ScrollGuard(self)
@@ -630,7 +632,25 @@ class Popup(QWidget):
 
 
 
+    def _show_anki_error_dialog(self, message: str):
+        self.loading_bar.hide()
+        box = QMessageBox(None)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Mining failed")
+        box.setText(message)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        box.open()
+        self._anki_error_box = box
+
     def _add_to_anki_thread(self, manual_crop_rect=None, context=None, entries=None):
+        try:
+            self._add_to_anki_thread_impl(manual_crop_rect, context, entries)
+        except Exception as e:
+            logger.exception("Unexpected error while adding note to Anki")
+            self.anki_error.emit(f"Mining failed: {e}")
+
+    def _add_to_anki_thread_impl(self, manual_crop_rect=None, context=None, entries=None):
         from src.dictionary.anki_client import AnkiClient
         import base64
         from io import BytesIO
@@ -640,6 +660,7 @@ class Popup(QWidget):
         model_name = config.anki_model_name
         if not anki.ping():
             logger.error("Anki is not connected")
+            self.anki_error.emit("Mining failed: could not connect to Anki. Is Anki running with AnkiConnect installed?")
             return
         logger.info("Anki add thread started")
 
@@ -648,6 +669,7 @@ class Popup(QWidget):
         entries = entries or self._latest_data
         if not entries:
             logger.warning("Anki add thread: no entries")
+            self.anki_error.emit("Mining failed: no dictionary entry available.")
             return
         
         entry = entries[0] # Use the first entry
@@ -996,6 +1018,7 @@ class Popup(QWidget):
         
         # Build Cloze fields
         # Find the word in the sentence to create cloze-style splits
+        idx = -1
         cloze_prefix = ""
         # Prefer the raw lookup string (what was actually on screen) over dictionary form
         raw_lookup_term = context.get("lookup_string", "")
@@ -1030,6 +1053,7 @@ class Popup(QWidget):
              
         cloze_body = lookup_term
         cloze_suffix = ""
+        cloze_body_formatted = f"<b><u>{cloze_body}</u></b>" if cloze_body else ""
 
         if lookup_term and sentence_clean:
             # We need to find the "OCR" version in the sentence to split,
@@ -1137,6 +1161,9 @@ class Popup(QWidget):
             else:
                 # Fallback if find fails (shouldn't happen if logic holds)
                  pass
+
+        sentence_value = (cloze_prefix + cloze_body_formatted + cloze_suffix) if (cloze_body and idx != -1) else sentence_clean
+        sentence_html = f'<span style="white-space: pre-line;">{sentence_value}</span>' if sentence_value else ""
         
         # Calculate Frequency Ranks
         # Parse frequency_tags like "JPDBv2㋕: 8143" - extract ONLY the number AFTER the colon
@@ -1172,7 +1199,7 @@ class Popup(QWidget):
             "Glossary First": glossary_first,
             "Glossary 1st Dict": glossary_1st_dict,
             "Glossary Brief": glossary_brief,
-            "Sentence": (cloze_prefix + cloze_body + cloze_suffix) if (cloze_body and idx != -1) else sentence_clean,
+            "Sentence": sentence_html,
             "Cloze Prefix": cloze_prefix,
             "Cloze Body": cloze_body,
             "Cloze Suffix": cloze_suffix,
@@ -1312,7 +1339,8 @@ class Popup(QWidget):
 
         if not fields:
              logger.warning("No fields mapped for Anki card creation. Aborting.")
-             self._show_status_message("Error: No fields mapped in settings", 3000)
+             QTimer.singleShot(0, lambda: self._show_status_message("Error: No fields mapped in settings", 3000))
+             self.anki_error.emit("Mining failed: no Anki fields are mapped in settings.")
              return
 
         # Create Note Object
@@ -1366,10 +1394,12 @@ class Popup(QWidget):
                  # If user sees status messages, then QTimer works? 
                  # But signal emit is definitely safe directly.
                  QTimer.singleShot(0, lambda: self._show_status_message("Failed to add note", 3000))
+                 self.anki_error.emit("Mining failed: Anki did not create the note.")
         except Exception as e:
             logger.error(f"Failed to add note: {e}")
             err_msg = str(e)
             QTimer.singleShot(0, lambda: self._show_status_message(f"Error: {err_msg}", 3000))
+            self.anki_error.emit(f"Mining failed: {err_msg}")
 
     def copy_to_clipboard(self):
         logger.info("Copy to clipboard clicked")

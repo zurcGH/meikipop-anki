@@ -1,7 +1,24 @@
+from pathlib import PurePosixPath
 from typing import Any, List, Dict
 
 def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+def render_image_node(node: Dict[str, Any]) -> str:
+    """Render dictionary image markers as meaningful text where possible."""
+    title = node.get('title')
+    if isinstance(title, str) and title:
+        return escape_html(title)
+
+    path = node.get('path')
+    if isinstance(path, str):
+        name = PurePosixPath(path).name
+        if name == 'red_（.svg':
+            return '（'
+        if name == 'red_）.svg':
+            return '）'
+
+    return ""
 
 def render_node(node: Any) -> str:
     """Recursively render a structured content node to HTML."""
@@ -52,8 +69,7 @@ def render_node(node: Any) -> str:
             # Hide ruby text
             return "" 
         elif tag == 'img':
-            # Placeholder for images
-            return "[Image]" 
+            return render_image_node(node)
         else:
             # Fallback for unknown tags: return content
             return inner_html
