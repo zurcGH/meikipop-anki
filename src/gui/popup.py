@@ -16,8 +16,9 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, 
 import re
 
 
-from src.config.config import config, MAX_DICT_ENTRIES, IS_MACOS
+from src.config.config import config, MAX_DICT_ENTRIES, IS_MACOS, IS_WAYLAND
 from src.dictionary.lookup import DictionaryEntry
+from src.gui.input import InputLoop
 from src.gui.magpie_manager import magpie_manager
 from src.gui.region_selector import RegionSelector
 from src.utils.pitch_renderer import render_pitch_html
@@ -228,7 +229,8 @@ class Popup(QWidget):
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.Tool
+            Qt.WindowType.Tool |
+            Qt.WindowType.X11BypassWindowManagerHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setStyleSheet("background: transparent;")
@@ -1606,8 +1608,13 @@ class Popup(QWidget):
         else:
             self._anki_presence_status = None
 
-        mouse_pos = QCursor.pos()
-        self.move_to(mouse_pos.x(), mouse_pos.y())
+        if IS_WAYLAND:
+            # Qt (via XWayland) can't see the pointer over native Wayland windows
+            self.move_to(*InputLoop.get_mouse_pos())
+        else:
+            # move_to expects Qt's logical coordinates; pynput gives physical pixels on scaled Windows displays
+            mouse_pos = QCursor.pos()
+            self.move_to(mouse_pos.x(), mouse_pos.y())
 
     def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
         Optional[str], Optional[QSize]]:

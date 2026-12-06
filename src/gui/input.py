@@ -1,12 +1,13 @@
 # src/gui/input.py
 import logging
+import os
 import sys
 import threading
 import time
 
 from pynput import mouse
 
-from src.config.config import config, IS_LINUX, IS_MACOS
+from src.config.config import config, IS_LINUX, IS_MACOS, IS_WAYLAND
 
 if IS_LINUX:
     from Xlib import display as xlib_display
@@ -127,11 +128,19 @@ class MacOSKeyboardController:
         # Basic implementation for macOS
         return False
 
+_kwin_tracker = None
+if IS_WAYLAND and 'KDE' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper():
+    # pynput only sees the pointer over XWayland windows; ask KWin for the real position
+    from src.gui.kwin_cursor import create_tracker
+    _kwin_tracker = create_tracker()
+
+
 class InputLoop(threading.Thread):
+    _mouse_controller = None
+
     def __init__(self, shared_state):
         super().__init__(daemon=True, name="InputLoop")
         self.shared_state = shared_state
-        self.mouse_controller = mouse.Controller()
 
         self.hotkey_str = config.hotkey.lower()
         if IS_LINUX:
@@ -185,7 +194,7 @@ class InputLoop(threading.Thread):
                 time.sleep(0.1)
                 continue
             try:
-                current_mouse_pos = self.mouse_controller.position
+                current_mouse_pos = self.get_mouse_pos()
                 try:
                     hotkey_is_pressed = self.keyboard_controller.is_hotkey_pressed()
                 except Exception:
@@ -225,11 +234,14 @@ class InputLoop(threading.Thread):
         key_lower = key_str.lower()
         
         # Check for mouse button shortcuts (e.g., "mouse4", "mouse5", "xbutton1", "xbutton2")
+        # pynput names the side buttons x1/x2 on Windows and button8/button9 on Linux (X11)
+        back_button = getattr(mouse.Button, 'x1', None) or getattr(mouse.Button, 'button8', None)
+        forward_button = getattr(mouse.Button, 'x2', None) or getattr(mouse.Button, 'button9', None)
         mouse_button_map = {
-            'mouse4': mouse.Button.x1,
-            'mouse5': mouse.Button.x2,
-            'xbutton1': mouse.Button.x1,
-            'xbutton2': mouse.Button.x2,
+            'mouse4': back_button,
+            'mouse5': forward_button,
+            'xbutton1': back_button,
+            'xbutton2': forward_button,
             'middlemouse': mouse.Button.middle,
             'mouse3': mouse.Button.middle,
         }
@@ -253,7 +265,12 @@ class InputLoop(threading.Thread):
 
     @staticmethod
     def get_mouse_pos():
-        with mouse.Controller() as mc:
-            pos = mc.position
-            # Convert floats to integers for QPoint compatibility
-            return (int(pos[0]), int(pos[1]))
+        if _kwin_tracker and _kwin_tracker.position:
+            return _kwin_tracker.position
+        try:
+            pos = InputLoop._mouse_controller.position
+        except Exception:
+            InputLoop._mouse_controller = mouse.Controller()
+            pos = InputLoop._mouse_controller.position
+        # Convert floats to integers for QPoint compatibility
+        return int(pos[0]), int(pos[1])

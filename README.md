@@ -28,6 +28,20 @@ https://github.com/user-attachments/assets/580f079e-a515-41cf-9852-d1865368fece
 5. Run: `meikipop.run.bat` or `python -m src.main`.
 6. Optional: `meikipop.build.bat` to build an exe file, after that you can delete everything except the yomitan-api folder (stored in src).
 
+<details>
+<summary>Linux / Wayland (alpha)</summary>
+
+Wayland support is ported from upstream [meikipop](https://github.com/rtr46/meikipop). On a Wayland session, meikipop runs its windows under XWayland and captures the screen through the xdg-desktop-portal ScreenCast API (PipeWire + GStreamer). The first run shows the portal's screen picker; the choice is remembered in `~/.cache/meikipop-anki/`.
+
+* make sure XWayland works
+* install PyGObject in your environment: `pip install pygobject`
+* install the OS dependencies for your distribution, for example:
+  * Fedora: `sudo dnf install libxcb xcb-util xcb-util-cursor libxkbcommon-x11 libxkbcommon xcb-util-wm xcb-util-keysyms pipewire-gstreamer`
+  * Ubuntu: `sudo apt install cmake libcairo2-dev libgirepository-2.0-dev libgstreamer1.0-dev gstreamer1.0-pipewire libxcb-xkb-dev libxcb-cursor-dev libxcb-xinerama0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1-dev libxcb-shape0`
+  * Arch: `sudo pacman -S cairo gst-plugin-pipewire gst-plugins-base xcb-util-cursor`
+* on KDE Plasma, meikipop loads a small KWin script to read the real cursor position. On other desktops the cursor is only visible to meikipop over XWayland windows, so popups won't appear over native Wayland apps. If that's your case, run the app showing the text under XWayland (e.g. `MOZ_ENABLE_WAYLAND=0` for Firefox, `--ozone-platform=x11` for Chromium-based apps)
+</details>
+
 ## Acknowledgements
 
 - This is a fork of rtr46's [meikipop](https://github.com/rtr46/meikipop)
